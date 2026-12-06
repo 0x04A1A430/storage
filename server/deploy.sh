@@ -146,6 +146,11 @@ ui_info "лог: $LOG_FILE"
 # --- base packages ---------------------------------------------------------
 setup_packages() {
     ui_section "Базовые пакеты"
+    # ookla speedtest repo on packagecloud is frequently broken and makes apt hang
+    if [[ -f "/etc/apt/sources.list.d/ookla_speedtest-cli.list" ]]; then
+        mv /etc/apt/sources.list.d/ookla_speedtest-cli.list /etc/apt/sources.list.d/ookla_speedtest-cli.list.disabled
+        ui_info "отключена битая репа ookla speedtest"
+    fi
     local apt_opts=(-o DPkg::Lock::Timeout=300 -o Acquire::http::Timeout=30 -o Acquire::Retries=3)
     spin_run "apt update" apt-get "${apt_opts[@]}" update -y || fail "apt update"
     spin_run "установка пакетов" apt-get "${apt_opts[@]}" install -y --no-install-recommends \
