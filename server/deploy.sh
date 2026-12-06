@@ -13,8 +13,7 @@ CHANGE_SSH=1
 WITH_RKN=1
 DAILY_REBOOT=0
 UPDATE_Q=0
-PANEL_IP=""   # --panel-ip: Remnawave panel address (node API 2222, old proxy 1080)
-RO_IP=""      # --ro-ip: legacy ro node (proxy 1080)
+PANEL_IP=""   # --panel-ip: Remnawave panel address (node API 2222)
 ENV_FILE="/opt/.env"
 Q_URL="https://raw.githubusercontent.com/0x04A1A430/storage/main/server/q.sh"
 RKN_APP_URL="https://raw.githubusercontent.com/Flecksis/rkn-guard/master/app%20install.sh"
@@ -30,8 +29,7 @@ Usage: deploy.sh [options]
   --ssh-port PORT     SSH port (default: 2244)
   --keep-ssh-port     не менять SSH-порт
   --no-rkn            не устанавливать/обновлять rkn-guard
-  --panel-ip IP       разрешить 2222/1080 только с этого адреса (панель)
-  --ro-ip IP          разрешить 1080 с этого адреса (ro-нода)
+  --panel-ip IP       разрешить 2222 только с этого адреса (панель)
   --reboot-daily      добавить ежедневный reboot в 06:00
   --update-q          перезаписать /root/q.sh из storage
   -h, --help          эта справка
@@ -46,7 +44,6 @@ while [[ $# -gt 0 ]]; do
         --reboot-daily) DAILY_REBOOT=1; shift ;;
         --update-q) UPDATE_Q=1; shift ;;
         --panel-ip) PANEL_IP="${2:?}"; shift 2 ;;
-        --ro-ip) RO_IP="${2:?}"; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) echo "unknown option: $1"; usage; exit 1 ;;
     esac
@@ -293,10 +290,6 @@ setup_ufw() {
     ufw allow 443/udp >/dev/null 2>&1
     if [[ -n "$PANEL_IP" ]]; then
         ufw allow from "$PANEL_IP" to any port 2222 proto tcp >/dev/null 2>&1
-        ufw allow from "$PANEL_IP" to any port 1080 proto tcp >/dev/null 2>&1
-    fi
-    if [[ -n "$RO_IP" ]]; then
-        ufw allow from "$RO_IP" to any port 1080 proto tcp >/dev/null 2>&1
     fi
 
     local current_port="${SSH_CONNECTION##* }"
@@ -305,7 +298,7 @@ setup_ufw() {
         ui_warn "текущий SSH-порт $current_port оставлен открытым до проверки"
     fi
     ufw --force enable >/dev/null 2>&1
-    ui_ok "UFW: $SSH_PORT,80,443,443/udp${PANEL_IP:+, 2222/1080 from $PANEL_IP}"
+    ui_ok "UFW: $SSH_PORT,80,443,443/udp${PANEL_IP:+, 2222 from $PANEL_IP}"
 }
 
 setup_ssh() {
