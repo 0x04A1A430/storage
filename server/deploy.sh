@@ -653,13 +653,11 @@ show_system_info() {
     fi
     printf "${COLOR_LABEL}%-22s${COLOR_VALUE}%s${RESET}\n" "OS:" "${os_info}"
     
-    local ipv4 ipv6
+    local ipv4
     if [[ -x "${IP}" ]]; then
         ipv4=$(safe_cmd "${IP}" -4 addr show scope global | "${AWK}" '/inet/ {print $2}' | "${CUT}" -d/ -f1 | "${HEAD}" -n1)
-        ipv6=$(safe_cmd "${IP}" -6 addr show scope global | "${AWK}" '/inet6/ {print $2}' | "${CUT}" -d/ -f1 | "${HEAD}" -n1)
     fi
     printf "${COLOR_LABEL}%-22s${COLOR_VALUE}%s${RESET}\n" "External IP (v4):" "${ipv4:-N/A}"
-    printf "${COLOR_LABEL}%-22s${COLOR_VALUE}%s${RESET}\n" "External IP (v6):" "${ipv6:-N/A}"
     
     local kernel_version
     kernel_version=$(safe_cmd "${UNAME}" -r)
