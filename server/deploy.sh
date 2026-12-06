@@ -146,8 +146,9 @@ ui_info "лог: $LOG_FILE"
 # --- base packages ---------------------------------------------------------
 setup_packages() {
     ui_section "Базовые пакеты"
-    spin_run "apt update" apt-get update -y || fail "apt update"
-    spin_run "установка пакетов" apt-get install -y --no-install-recommends \
+    local apt_opts=(-o DPkg::Lock::Timeout=300 -o Acquire::http::Timeout=30 -o Acquire::Retries=3)
+    spin_run "apt update" apt-get "${apt_opts[@]}" update -y || fail "apt update"
+    spin_run "установка пакетов" apt-get "${apt_opts[@]}" install -y --no-install-recommends \
         curl wget git jq unzip ca-certificates gnupg lsb-release \
         software-properties-common apt-transport-https ufw fail2ban \
         unattended-upgrades htop tmux rsyslog ipset whois \
@@ -269,8 +270,8 @@ setup_docker() {
         . /etc/os-release
         echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu ${VERSION_CODENAME} stable" \
             > /etc/apt/sources.list.d/docker.list
-        spin_run "apt update (docker)" apt-get update -y || fail "apt update docker"
-        spin_run "установка docker" apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin || fail "docker install"
+        spin_run "apt update (docker)" apt-get -o DPkg::Lock::Timeout=300 -o Acquire::http::Timeout=30 update -y || fail "apt update docker"
+        spin_run "установка docker" apt-get -o DPkg::Lock::Timeout=300 -o Acquire::http::Timeout=30 install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin || fail "docker install"
     else
         ui_info "docker уже установлен"
     fi
@@ -923,7 +924,7 @@ setup_rkn() {
         ui_info "пропущено (--no-rkn)"
         return
     fi
-    apt-get install -y rsyslog ipset whois >/dev/null 2>&1 || true
+    apt-get -o DPkg::Lock::Timeout=120 install -y rsyslog ipset whois >/dev/null 2>&1 || true
     systemctl enable --now rsyslog >/dev/null 2>&1 || true
 
     if ! command -v rkn-guard >/dev/null 2>&1; then
