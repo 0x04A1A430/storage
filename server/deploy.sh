@@ -392,7 +392,34 @@ alias reload='source /root/.bashrc'
 # <<< q.sh aliases <<<
 EOF
     fi
-    ui_ok "shell-алиасы и opn готовы"
+
+    if ! grep -q '# >>> custom prompt >>>' /root/.bashrc 2>/dev/null; then
+        cat >> /root/.bashrc <<'PROMPT_EOF'
+
+# >>> custom prompt >>>
+export HISTFILESIZE=20000
+export HISTTIMEFORMAT='%F %T  '
+shopt -s histappend
+shopt -s checkwinsize
+
+if [ -z "$(cat /dev/shm/.vps_ip 2>/dev/null)" ]; then
+    curl -s --max-time 3 https://api.ipify.org > /dev/shm/.vps_ip 2>/dev/null || echo "?" > /dev/shm/.vps_ip
+fi
+_VPS_IP=$(cat /dev/shm/.vps_ip)
+
+_git_branch() {
+    command -v git >/dev/null 2>&1 || return
+    local b
+    b=$(git symbolic-ref --short HEAD 2>/dev/null) || return
+    printf ' (%s)' "$b"
+}
+
+PROMPT_COMMAND='__p="$PWD"; if [ "$__p" = "/root" ]; then _D="~"; else __p="${__p/#\/root\//~\/}"; IFS=/ read -ra __a <<< "$__p"; __n=${#__a[@]}; if [ $__n -gt 4 ]; then _D=".../${__a[$__n-3]}/${__a[$__n-2]}/${__a[$__n-1]}"; else _D="$__p"; fi; fi; _GB=$(_git_branch)'
+PS1="\[\033[38;5;196m\]cy6su\[\033[38;5;242m\][\[\033[38;5;88m\]${_VPS_IP}\[\033[38;5;242m\]@\[\033[38;5;196m\]\${_D}\[\033[38;5;208m\]\${_GB}\[\033[38;5;242m\]] \[\033[38;5;196m\]→\[\033[0m\] "
+# <<< custom prompt <<<
+PROMPT_EOF
+    fi
+    ui_ok "shell-алиасы и промпт готовы"
 }
 
 setup_motd() {
@@ -840,7 +867,9 @@ show_security_info() {
 }
 
 show_services_info() {
-  source /etc/dist-motd.conf || true
+  if [[ -f "/etc/dist-motd.conf" ]]; then
+    source "/etc/dist-motd.conf"
+  fi
 
   if [[ "${SERVICES_STATUS_ENABLED,,}" != "true" ]]; then
     return
