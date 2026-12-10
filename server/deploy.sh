@@ -1,8 +1,8 @@
 #!/bin/bash
 #
 # deploy.sh - server bootstrap in Claude Code style (blood-red).
-# Reproduces the current server baseline: network tuning, UFW, SSH, Docker,
-# fail2ban, q.sh, MOTD, cron and rkn-guard.
+# Reproduces the current server baseline: updates, snap certbot, network tuning,
+# swap off, UFW, SSH, Docker, fail2ban, q.sh, MOTD, cron and rkn-guard.
 #
 set -uo pipefail
 
@@ -13,7 +13,6 @@ CHANGE_SSH=1
 WITH_RKN=1
 DAILY_REBOOT=0
 UPDATE_Q=0
-PANEL_IP=""   # --panel-ip: Remnawave panel address (node API 2222)
 ENV_FILE="/opt/.env"
 Q_URL="https://raw.githubusercontent.com/0x04A1A430/storage/main/server/q.sh"
 RKN_APP_URL="https://raw.githubusercontent.com/Flecksis/rkn-guard/master/app%20install.sh"
@@ -29,7 +28,6 @@ Usage: deploy.sh [options]
   --ssh-port PORT     SSH port (default: 2244)
   --keep-ssh-port     не менять SSH-порт
   --no-rkn            не устанавливать/обновлять rkn-guard
-  --panel-ip IP       разрешить 2222 только с этого адреса (панель)
   --reboot-daily      добавить ежедневный reboot в 06:00
   --update-q          перезаписать /root/q.sh из storage
   -h, --help          эта справка
@@ -43,11 +41,16 @@ while [[ $# -gt 0 ]]; do
         --no-rkn) WITH_RKN=0; shift ;;
         --reboot-daily) DAILY_REBOOT=1; shift ;;
         --update-q) UPDATE_Q=1; shift ;;
-        --panel-ip) PANEL_IP="${2:?}"; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) echo "unknown option: $1"; usage; exit 1 ;;
     esac
 done
+
+# при --keep-ssh-port берём реальный порт из sshd_config, а не дефолт 2244
+if (( CHANGE_SSH == 0 )); then
+    SSH_PORT=$(awk 'tolower($1)=="port" {print $2; exit}' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null)
+    SSH_PORT="${SSH_PORT:-22}"
+fi
 
 # --- palette ---------------------------------------------------------------
 UI_TTY=0
@@ -136,6 +139,7 @@ spin_run() {
 fail() { ui_err "$*"; exit 1; }
 
 export DEBIAN_FRONTEND=noninteractive
+export NEEDRESTART_MODE=a
 mkdir -p /var/log
 LOG_FILE="/var/log/deploy-$(date +%Y%m%d-%H%M%S).log"
 exec > >(tee -a "$LOG_FILE") 2>&1
@@ -143,22 +147,56 @@ exec > >(tee -a "$LOG_FILE") 2>&1
 ui_banner "SERVER DEPLOY" "bootstrap / network / security / rkn"
 ui_info "лог: $LOG_FILE"
 
-# --- base packages ---------------------------------------------------------
+# --- base packages + system update -----------------------------------------
 setup_packages() {
-    ui_section "Базовые пакеты"
+    ui_section "Обновление и пакеты"
     # ookla speedtest repo on packagecloud is frequently broken and makes apt hang
     if [[ -f "/etc/apt/sources.list.d/ookla_speedtest-cli.list" ]]; then
         mv /etc/apt/sources.list.d/ookla_speedtest-cli.list /etc/apt/sources.list.d/ookla_speedtest-cli.list.disabled
         ui_info "отключена битая репа ookla speedtest"
     fi
-    local apt_opts=(-o DPkg::Lock::Timeout=300 -o Acquire::http::Timeout=30 -o Acquire::Retries=3)
+    local apt_opts=(-o DPkg::Lock::Timeout=300 -o Acquire::http::Timeout=30 -o Acquire::Retries=3
+                    -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
     spin_run "apt update" apt-get "${apt_opts[@]}" update -y || fail "apt update"
+    spin_run "apt full-upgrade" apt-get "${apt_opts[@]}" full-upgrade -y || ui_warn "apt full-upgrade завершился с ошибкой"
+    # демоны/ядерные тулзы (ufw, fail2ban, ipset, cron, rsyslog) в snap не живут — они из apt
+    # python3-systemd и nftables нужны fail2ban (backend=systemd, banaction=nftables)
     spin_run "установка пакетов" apt-get "${apt_opts[@]}" install -y --no-install-recommends \
         curl wget git jq unzip ca-certificates gnupg lsb-release \
-        software-properties-common apt-transport-https ufw fail2ban \
+        software-properties-common apt-transport-https ufw fail2ban nftables python3-systemd \
         unattended-upgrades htop tmux rsyslog ipset whois \
-        dnsutils iproute2 cron certbot || fail "установка пакетов"
+        dnsutils iproute2 cron snapd || fail "установка пакетов"
+    spin_run "apt autoremove" apt-get "${apt_opts[@]}" autoremove -y || true
     systemctl enable --now rsyslog >/dev/null 2>&1 || true
+}
+
+setup_snap() {
+    ui_section "Snap"
+    command -v snap >/dev/null 2>&1 || fail "snap не найден"
+    systemctl enable --now snapd.socket >/dev/null 2>&1 || true
+    spin_run "ожидание snapd" snap wait system seed.loaded || true
+    spin_run "snap refresh" snap refresh || ui_warn "snap refresh не прошёл"
+
+    # certbot: официально рекомендуемый способ — snap (apt-версия удаляется)
+    if ! snap list certbot >/dev/null 2>&1; then
+        apt-get -y remove certbot >/dev/null 2>&1 || true
+        if ! spin_run "certbot (snap)" snap install certbot --classic; then
+            ui_warn "snap install certbot не сработал — ставлю из apt"
+            spin_run "certbot (apt)" apt-get -o DPkg::Lock::Timeout=300 install -y certbot || fail "certbot"
+        fi
+    else
+        ui_info "certbot (snap) уже установлен"
+    fi
+    [[ -x /snap/bin/certbot ]] && ln -sf /snap/bin/certbot /usr/local/bin/certbot
+
+    # рестарт контейнеров после ЛЮБОГО продления (snap-timer, apt-timer или вручную)
+    mkdir -p /etc/letsencrypt/renewal-hooks/deploy
+    cat > /etc/letsencrypt/renewal-hooks/deploy/restart-containers.sh <<'EOF'
+#!/bin/sh
+docker restart remnawave-nginx remnawave-caddy >/dev/null 2>&1 || true
+EOF
+    chmod +x /etc/letsencrypt/renewal-hooks/deploy/restart-containers.sh
+    ui_ok "certbot готов, продление по systemd-таймеру + deploy-hook"
 }
 
 setup_timezone() {
@@ -171,58 +209,93 @@ setup_network() {
     ui_section "Сеть и лимиты"
     modprobe nf_conntrack >/dev/null 2>&1 || true
     modprobe tcp_bbr >/dev/null 2>&1 || true
-    local avail cc=cubic
+    local avail cc=cubic mem_mb ct_max
     avail=$(sysctl -n net.ipv4.tcp_available_congestion_control 2>/dev/null || true)
     echo "$avail" | grep -qw bbr && cc=bbr
 
+    # conntrack под объём RAM
+    mem_mb=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
+    if   (( mem_mb <= 1024 )); then ct_max=262144
+    elif (( mem_mb <= 2048 )); then ct_max=524288
+    else ct_max=1048576
+    fi
+
+    # модули грузятся при буте до применения sysctl, иначе nf_conntrack_* / bbr не применятся
+    printf 'nf_conntrack\ntcp_bbr\n' > /etc/modules-load.d/99-vpn.conf
+    echo "options nf_conntrack hashsize=$((ct_max / 4))" > /etc/modprobe.d/99-nf-conntrack.conf
+    echo $((ct_max / 4)) > /sys/module/nf_conntrack/parameters/hashsize 2>/dev/null || true
+
     cat > /etc/sysctl.d/99-vpn-tuning.conf <<EOF
+# congestion control / qdisc
 net.core.default_qdisc = fq
 net.ipv4.tcp_congestion_control = $cc
+
+# latency / throughput
 net.ipv4.tcp_fastopen = 3
 net.ipv4.tcp_slow_start_after_idle = 0
 net.ipv4.tcp_notsent_lowat = 131072
+net.ipv4.tcp_mtu_probing = 1
+net.ipv4.tcp_no_metrics_save = 1
+
+# buffers (TCP + UDP/QUIC)
 net.core.rmem_max = 33554432
 net.core.wmem_max = 33554432
 net.core.rmem_default = 1048576
 net.core.wmem_default = 1048576
-net.core.netdev_max_backlog = 32768
 net.core.optmem_max = 65536
 net.ipv4.tcp_rmem = 4096 262144 33554432
 net.ipv4.tcp_wmem = 4096 262144 33554432
-net.ipv4.tcp_mtu_probing = 1
-net.ipv4.tcp_adv_win_scale = 1
 net.ipv4.udp_rmem_min = 16384
 net.ipv4.udp_wmem_min = 16384
+
+# queues / backlog
+net.core.netdev_max_backlog = 32768
+net.core.somaxconn = 65535
+net.ipv4.tcp_max_syn_backlog = 16384
+net.ipv4.tcp_syncookies = 1
+net.ipv4.tcp_synack_retries = 2
+net.ipv4.tcp_abort_on_overflow = 0
+
+# connection lifecycle
 net.ipv4.tcp_tw_reuse = 1
 net.ipv4.tcp_fin_timeout = 15
+net.ipv4.tcp_max_tw_buckets = 2000000
+net.ipv4.tcp_max_orphans = 262144
 net.ipv4.tcp_keepalive_time = 120
 net.ipv4.tcp_keepalive_probes = 5
 net.ipv4.tcp_keepalive_intvl = 15
-net.ipv4.tcp_max_tw_buckets = 2000000
-net.ipv4.ip_local_port_range = 10240 65000
-net.ipv4.tcp_max_orphans = 819200
-net.ipv4.tcp_syncookies = 1
-net.ipv4.tcp_max_syn_backlog = 8192
-net.ipv4.tcp_synack_retries = 2
-net.ipv4.conf.all.rp_filter = 0
-net.ipv4.conf.default.rp_filter = 0
-net.core.somaxconn = 16384
-net.ipv4.tcp_abort_on_overflow = 0
+net.ipv4.ip_local_port_range = 10240 65535
+net.ipv4.tcp_rfc1337 = 1
+
+# hygiene (rp_filter loose вместо полного отключения)
+net.ipv4.conf.all.rp_filter = 2
+net.ipv4.conf.default.rp_filter = 2
+net.ipv4.conf.all.accept_redirects = 0
+net.ipv4.conf.default.accept_redirects = 0
+net.ipv4.conf.all.send_redirects = 0
+net.ipv4.conf.default.send_redirects = 0
+net.ipv4.conf.all.accept_source_route = 0
+net.ipv4.conf.default.accept_source_route = 0
+net.ipv4.icmp_echo_ignore_broadcasts = 1
+net.ipv4.icmp_ignore_bogus_error_responses = 1
+
+# ipv6 off
 net.ipv6.conf.all.disable_ipv6 = 1
 net.ipv6.conf.default.disable_ipv6 = 1
 net.ipv6.conf.lo.disable_ipv6 = 1
-net.ipv4.tcp_timestamps = 1
-net.ipv4.tcp_sack = 1
-net.ipv4.tcp_dsack = 1
-net.ipv4.tcp_window_scaling = 1
-net.ipv4.tcp_ecn = 0
-net.ipv4.tcp_frto = 2
-net.ipv4.tcp_rfc1337 = 1
-net.netfilter.nf_conntrack_max = 262144
+
+# conntrack
+net.netfilter.nf_conntrack_max = $ct_max
 net.netfilter.nf_conntrack_udp_timeout = 30
 net.netfilter.nf_conntrack_udp_timeout_stream = 180
 net.netfilter.nf_conntrack_tcp_timeout_established = 7440
-vm.swappiness = 10
+net.netfilter.nf_conntrack_tcp_timeout_time_wait = 30
+net.netfilter.nf_conntrack_tcp_timeout_close_wait = 30
+net.netfilter.nf_conntrack_tcp_timeout_fin_wait = 30
+
+# files / vm
+fs.file-max = 2097152
+fs.nr_open = 1048576
 vm.dirty_ratio = 15
 vm.dirty_background_ratio = 5
 EOF
@@ -247,22 +320,21 @@ SystemMaxUse=200M
 RuntimeMaxUse=50M
 EOF
     systemctl restart systemd-journald >/dev/null 2>&1 || true
-    ui_ok "сеть, лимиты и journald настроены"
+    ui_ok "TCP: $(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null)+$(sysctl -n net.core.default_qdisc 2>/dev/null), conntrack_max=$ct_max"
 }
 
-setup_swap() {
+disable_swap() {
     ui_section "Swap"
     if swapon --show 2>/dev/null | grep -q .; then
-        ui_info "swap уже активен — пропускаю"
-        return
+        spin_run "swapoff -a" swapoff -a || ui_warn "swapoff не удался"
     fi
-    if [[ ! -f /swapfile ]]; then
-        spin_run "создание /swapfile 512M" fallocate -l 512M /swapfile || fail "fallocate swap"
-        chmod 600 /swapfile
-        mkswap /swapfile >/dev/null
-        swapon /swapfile
-        grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
-        ui_ok "swap 512M создан"
+    cp -a /etc/fstab "/etc/fstab.bak.$(date +%s)" 2>/dev/null || true
+    sed -i -E '/^[[:space:]]*[^#[:space:]].*[[:space:]]swap[[:space:]]/ s/^/# /' /etc/fstab
+    rm -f /swapfile /swap.img
+    if swapon --show 2>/dev/null | grep -q .; then
+        ui_warn "swap всё ещё активен (zram или своя swap-юнит?) — проверь swapon --show"
+    else
+        ui_ok "swap отключён, записи в fstab закомментированы"
     fi
 }
 
@@ -294,17 +366,16 @@ setup_ufw() {
     ufw allow 80/tcp >/dev/null 2>&1
     ufw allow 443/tcp >/dev/null 2>&1
     ufw allow 443/udp >/dev/null 2>&1
-    if [[ -n "$PANEL_IP" ]]; then
-        ufw allow from "$PANEL_IP" to any port 2222 proto tcp >/dev/null 2>&1
-    fi
+    # 2222 (API ноды) не трогаем — откроется при установке ноды
 
-    local current_port="${SSH_CONNECTION##* }"
+    local current_port="${SSH_CONNECTION:-}"
+    current_port="${current_port##* }"
     if [[ -n "$current_port" && "$current_port" != "$SSH_PORT" ]]; then
         ufw allow "$current_port/tcp" >/dev/null 2>&1 || true
         ui_warn "текущий SSH-порт $current_port оставлен открытым до проверки"
     fi
     ufw --force enable >/dev/null 2>&1
-    ui_ok "UFW: $SSH_PORT,80,443,443/udp${PANEL_IP:+, 2222 from $PANEL_IP}"
+    ui_ok "UFW: $SSH_PORT,80,443,443/udp"
 }
 
 setup_ssh() {
@@ -344,19 +415,58 @@ EOF
 
 setup_fail2ban() {
     ui_section "Fail2ban"
+    # порты для бана: целевой SSH + текущий сеансовый + 22 (на случай, если порт не применился)
+    local ports="$SSH_PORT" cur="${SSH_CONNECTION:-}"
+    cur="${cur##* }"
+    [[ -n "$cur" && "$cur" != "$ports" ]] && ports+=",$cur"
+    [[ ",$ports," != *",22,"* ]] && ports+=",22"
+
+    # fail2ban по умолчанию забывает историю банов через 1 день -> инкрементальный бан не копится
+    cat > /etc/fail2ban/fail2ban.local <<'EOF'
+[Definition]
+dbpurgeage = 5w
+EOF
+
     cat > /etc/fail2ban/jail.d/99-deploy.conf <<EOF
 [DEFAULT]
+backend = systemd
 banaction = nftables
 banaction_allports = nftables[type=allports]
-backend = systemd
+ignoreip = 127.0.0.1/8 ::1
+
+bantime = 1h
+findtime = 10m
+maxretry = 4
+
+# повторные нарушители: бан растёт x2 за каждый повтор, максимум 4 недели
+bantime.increment = true
+bantime.factor = 1
+bantime.maxtime = 4w
 
 [sshd]
 enabled = true
-port = $SSH_PORT
+port = $ports
+mode = aggressive
 EOF
-    systemctl enable --now fail2ban >/dev/null 2>&1 || true
+
+    if ! fail2ban-client -t >/dev/null 2>&1; then
+        ui_err "конфиг fail2ban не прошёл проверку — убираю свои файлы"
+        rm -f /etc/fail2ban/jail.d/99-deploy.conf /etc/fail2ban/fail2ban.local
+        return
+    fi
+
+    systemctl enable fail2ban >/dev/null 2>&1 || true
     systemctl restart fail2ban >/dev/null 2>&1 || true
-    ui_ok "fail2ban: jail sshd, nftables, 5 попыток"
+    local i
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        fail2ban-client status sshd >/dev/null 2>&1 && break
+        sleep 1
+    done
+    if fail2ban-client status sshd >/dev/null 2>&1; then
+        ui_ok "fail2ban: sshd [$ports], 4 попытки/10м -> бан 1ч (x2 за повтор, до 4 нед)"
+    else
+        ui_warn "fail2ban стартовал, но jail sshd не поднялся — journalctl -u fail2ban"
+    fi
 }
 
 setup_unattended() {
@@ -441,26 +551,20 @@ if [[ -z "${PS1:-}" ]] && [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
     return 0
 fi
 
-if [[ -f "/etc/dist-motd.conf" ]]; then
-    source "/etc/dist-motd.conf"
-else
-    SHOW_LOGO=true
-    SHOW_CPU=true
-    SHOW_MEM=true
-    SHOW_DOCKER=true
-    SHOW_DOCKER_STATUS=true
-    SHOW_DOCKER_RUNNING_LIST=false
-    SHOW_UPDATES=true
-    SHOW_SECURITY=false
-    SERVICES_STATUS_ENABLED=false
-fi
+# --- defaults (override in /etc/dist-motd.conf) ------------------------------
+SHOW_LOGO=true
+SHOW_DOCKER=true
+SHOW_SECURITY=false
+SERVICES_STATUS_ENABLED=false
+# containers matching name or image are hidden (redis, databases)
+HIDE_CONTAINERS='redis|valkey|keydb|dragonfly|memcache|postgres|pgbouncer|mysql|mariadb|mongo|clickhouse|timescale|influx|cockroach|couch|(^|[-_/])(db|database)($|[-_:])'
 
-# Detect terminal background and set color theme
-# Override via config: COLOR_THEME=auto|dark|light
+[[ -f /etc/dist-motd.conf ]] && source /etc/dist-motd.conf
+
+# --- theme -------------------------------------------------------------------
 _detect_theme() {
     local theme="${COLOR_THEME:-auto}"
     if [[ "${theme}" == "auto" ]]; then
-        # Try COLORFGBG: "fg;bg" — bg < 8 means dark
         if [[ -n "${COLORFGBG:-}" ]]; then
             local bg="${COLORFGBG##*;}"
             if [[ "${bg}" =~ ^[0-9]+$ ]] && [[ "${bg}" -gt 8 ]]; then
@@ -477,7 +581,6 @@ _detect_theme() {
 
 _THEME=$(_detect_theme)
 
-# Custom palette: dark red (256-color 160) + gray (242)
 if [[ "${_THEME}" == "light" ]]; then
     COLOR_TITLE="\e[1;38;5;160m"
     COLOR_LABEL="\e[38;5;242m"
@@ -485,8 +588,6 @@ if [[ "${_THEME}" == "light" ]]; then
     COLOR_GREEN="\e[38;5;28m"
     COLOR_RED="\e[38;5;160m"
     COLOR_YELLOW="\e[38;5;130m"
-    BOLD="\e[1m"
-    RESET="\e[0m"
 else
     COLOR_TITLE="\e[1;38;5;160m"
     COLOR_LABEL="\e[38;5;242m"
@@ -494,92 +595,101 @@ else
     COLOR_GREEN="\e[38;5;77m"
     COLOR_RED="\e[38;5;203m"
     COLOR_YELLOW="\e[38;5;214m"
-    BOLD="\e[1m"
-    RESET="\e[0m"
 fi
-readonly COLOR_TITLE COLOR_LABEL COLOR_VALUE COLOR_GREEN COLOR_RED COLOR_YELLOW BOLD RESET
+RESET="\e[0m"
 
-readonly TOILET="/usr/bin/toilet"
-readonly LAST="/usr/bin/last"
-readonly LASTLOG="/usr/bin/lastlog"
-readonly WHO="/usr/bin/who"
-readonly UPTIME="/usr/bin/uptime"
-readonly HOSTNAME="/bin/hostname"
-readonly LSB_RELEASE="/usr/bin/lsb-release"
-readonly IP="/sbin/ip"
-readonly UNAME="/bin/uname"
-readonly VMSTAT="/usr/bin/vmstat"
-readonly FREE="/usr/bin/free"
-readonly DF="/bin/df"
-readonly CAT="/bin/cat"
-readonly AWK="/usr/bin/awk"
-readonly CUT="/usr/bin/cut"
-readonly HEAD="/usr/bin/head"
-readonly TAIL="/usr/bin/tail"
-readonly GREP="/bin/grep"
-readonly SED="/bin/sed"
-readonly DOCKER="/usr/bin/docker"
-readonly WC="/usr/bin/wc"
-readonly SYSTEMCTL="/bin/systemctl"
+# --- helpers -----------------------------------------------------------------
+# row LABEL VALUE [COLOR]
+row() {
+    local label="$1:"
+    (( ${#label} >= 22 )) && label+=" "
+    printf "${COLOR_LABEL}%-22s${3:-$COLOR_VALUE}%s${RESET}\n" "$label" "$2"
+}
 
 bar() {
     local used=$1
     local total=$2
     local label_extra="${3:-}"
     local width=30
-    
+
     if [[ ! "${used}" =~ ^[0-9]+$ ]] || [[ ! "${total}" =~ ^[0-9]+$ ]] || [[ "${total}" -eq 0 ]]; then
         printf "[%-${width}s] N/A" ""
         return
     fi
-    
+
     local percent=$((100 * used / total))
     local filled=$((width * used / total))
     local empty=$((width - filled))
     local color
-    
-    if [[ "${percent}" -lt 50 ]]; then 
+
+    if [[ "${percent}" -lt 50 ]]; then
         color="${COLOR_GREEN}"
-    elif [[ "${percent}" -lt 80 ]]; then 
+    elif [[ "${percent}" -lt 80 ]]; then
         color="${COLOR_YELLOW}"
-    else 
+    else
         color="${COLOR_RED}"
     fi
-    
+
     printf "["
     for ((i=0; i<filled; i++)); do printf "${color}━"; done
     for ((i=0; i<empty; i++)); do printf "${RESET}━"; done
     printf "${RESET}] %d%%%s" "${percent}" "${label_extra}"
 }
 
-safe_cmd() {
-    local cmd_output
-    if cmd_output=$("$@" 2>/dev/null); then
-        printf '%s' "${cmd_output}"
+# seconds -> "3d 4h 12m" / "4h 12m" / "12m"
+fmt_dur() {
+    local s=${1:-0}
+    (( s < 0 )) && s=0
+    local d=$(( s / 86400 ))
+    local h=$(( (s % 86400) / 3600 ))
+    local m=$(( (s % 3600) / 60 ))
+    if (( d > 0 )); then
+        echo "${d}d ${h}h ${m}m"
+    elif (( h > 0 )); then
+        echo "${h}h ${m}m"
     else
-        printf 'N/A'
+        echo "${m}m"
     fi
 }
 
-format_uptime() {
-    local seconds
-    seconds=$(cat /proc/uptime 2>/dev/null | awk '{print int($1)}')
-    if [[ -z "${seconds}" ]]; then
+# Country of the server's public IP. Cached forever on success,
+# 10 min negative cache on failure so logins don't hang.
+get_country() {
+    local cache=/var/tmp/.motd_country fail=/var/tmp/.motd_country.fail
+    local name code out
+
+    if [[ -s "$cache" ]]; then
+        cat "$cache"
+        return
+    fi
+    if [[ -n "$(find "$fail" -mmin -10 2>/dev/null)" ]]; then
         echo "N/A"
         return
     fi
-    local days=$(( seconds / 86400 ))
-    local hours=$(( (seconds % 86400) / 3600 ))
-    local mins=$(( (seconds % 3600) / 60 ))
-    if [[ ${days} -gt 0 ]]; then
-        echo "${days} days ${hours}h ${mins}m"
-    elif [[ ${hours} -gt 0 ]]; then
-        echo "${hours}h ${mins}m"
+
+    name=$(curl -fsS --max-time 2 https://ifconfig.co/country 2>/dev/null | head -n1 | tr -d '\r')
+    code=$(curl -fsS --max-time 2 https://ifconfig.co/country-iso 2>/dev/null | head -n1 | tr -d '\r\n ')
+    [[ -z "$code" ]] && code=$(curl -fsS --max-time 2 https://ipinfo.io/country 2>/dev/null | head -n1 | tr -d '\r\n ')
+
+    [[ "$name" =~ ^[A-Za-z\ .,\'-]{2,40}$ ]] || name=""
+    [[ "$code" =~ ^[A-Z]{2}$ ]] || code=""
+
+    if [[ -n "$name" && -n "$code" ]]; then
+        out="${name} (${code})"
     else
-        echo "${mins}m"
+        out="${name}${code}"
+    fi
+
+    if [[ -n "$out" ]]; then
+        echo "$out" > "$cache" 2>/dev/null
+        echo "$out"
+    else
+        touch "$fail" 2>/dev/null
+        echo "N/A"
     fi
 }
 
+# --- logo --------------------------------------------------------------------
 show_logo() {
     if [[ "${SHOW_LOGO}" = "true" ]]; then
         local term_width logo_width logo_pad_val logo_pad
@@ -609,238 +719,113 @@ show_logo() {
     fi
 }
 
-show_session_info() {
-    echo -e "${COLOR_TITLE}• Session Details${RESET}"
+# --- Server (session + system merged) ---------------------------------------
+show_server_info() {
+    echo -e "${COLOR_TITLE}• Server${RESET}"
 
     local real_user
-    real_user=$(safe_cmd /usr/bin/logname)
-    if [[ "${real_user}" = "N/A" || -z "${real_user}" ]]; then
-        real_user=$(safe_cmd "${WHO}" | "${AWK}" 'NR==1{print $1}')
-    fi
-    printf "${COLOR_LABEL}%-22s${COLOR_TITLE}%s${RESET}\n" "User:" "${real_user:-Unknown}"
+    real_user=$(logname 2>/dev/null || true)
+    [[ -z "${real_user}" ]] && real_user=$(who 2>/dev/null | awk 'NR==1{print $1}')
+    row "User" "${real_user:-Unknown}" "${COLOR_TITLE}"
 
     local last_login
-    last_login=$(journalctl -u ssh.service -u sshd.service -o short-iso -n 30 \
+    last_login=$(journalctl -u ssh.service -u sshd.service -o short-iso -n 300 --no-pager 2>/dev/null \
         | grep -E "Accepted (password|publickey|keyboard-interactive)" \
         | grep -w "${real_user}" \
         | tail -n 2 \
         | head -n 1 \
         | sed -n 's/^\([0-9TZ:+-]*\).* from \([0-9.]*\) port.*/\1 \2/p' \
-        | while read dt ip; do
+        | while read -r dt ip; do
             date_str=$(date -d "$dt" "+%d %b %H:%M")
             echo "$date_str from $ip"
           done)
+    row "Last login" "${last_login:-not available}"
 
-    if [[ -n "$last_login" ]]; then
-        printf "${COLOR_LABEL}%-22s${COLOR_VALUE}%s${RESET}\n" "Last login:" "$last_login"
-    else
-        echo -e "${COLOR_LABEL}Last login:${RESET} not available"
-    fi
+    local up_s
+    up_s=$(awk '{print int($1)}' /proc/uptime 2>/dev/null)
+    row "Uptime" "$([[ -n "$up_s" ]] && fmt_dur "$up_s" || echo N/A)"
 
-    local uptime_fmt
-    uptime_fmt=$(format_uptime)
-    printf "${COLOR_LABEL}%-22s${COLOR_VALUE}%s${RESET}\n" "Uptime:" "${uptime_fmt}"
-}
+    row "Hostname" "$(hostname 2>/dev/null || echo Unknown)"
 
-show_system_info() {
-    echo -e "\n${COLOR_TITLE}• System Details${RESET}"
-    
-    local hostname_value
-    hostname_value=$(safe_cmd "${HOSTNAME}")
-    printf "${COLOR_LABEL}%-22s${COLOR_VALUE}%s${RESET}\n" "Hostname:" "${hostname_value:-Unknown}"
-    
     local os_info
-    if [[ -x "${LSB_RELEASE}" ]]; then
-        os_info=$(safe_cmd "${LSB_RELEASE}" -ds)
-    elif [[ -f "/etc/os-release" ]]; then
-        os_info=$(safe_cmd "${GREP}" PRETTY_NAME /etc/os-release | "${CUT}" -d= -f2 | tr -d '"')
-    else
-        os_info="Unknown"
-    fi
-    printf "${COLOR_LABEL}%-22s${COLOR_VALUE}%s${RESET}\n" "OS:" "${os_info}"
-    
+    os_info=$(. /etc/os-release 2>/dev/null && echo "${PRETTY_NAME}")
+    row "OS" "${os_info:-Unknown}"
+
     local ipv4
-    if [[ -x "${IP}" ]]; then
-        ipv4=$(safe_cmd "${IP}" -4 addr show scope global | "${AWK}" '/inet/ {print $2}' | "${CUT}" -d/ -f1 | "${HEAD}" -n1)
-    fi
-    printf "${COLOR_LABEL}%-22s${COLOR_VALUE}%s${RESET}\n" "External IP (v4):" "${ipv4:-N/A}"
-    
-    local kernel_version
-    kernel_version=$(safe_cmd "${UNAME}" -r)
-    printf "${COLOR_LABEL}%-22s${COLOR_VALUE}%s${RESET}\n" "Kernel:" "${kernel_version:-Unknown}"
+    ipv4=$(ip -4 addr show scope global 2>/dev/null | awk '/inet/ {print $2}' | cut -d/ -f1 | head -n1)
+    row "External IP (v4)" "${ipv4:-N/A}"
+
+    row "Country" "$(get_country)"
+    row "Kernel" "$(uname -r 2>/dev/null || echo Unknown)"
 }
 
-show_cpu_info() {
-    if [[ "${SHOW_CPU}" = "true" ]]; then
-        echo -e "\n${COLOR_TITLE}• CPU${RESET}"
-        
-        local cpu_model
-        if [[ -f "/proc/cpuinfo" ]]; then
-            cpu_model=$(safe_cmd "${GREP}" -m1 "model name" /proc/cpuinfo | "${CUT}" -d ':' -f2 | "${SED}" 's/^ //')
-        fi
-        printf "${COLOR_LABEL}%-22s${COLOR_VALUE}%s${RESET}\n" "Model:" "${cpu_model:-Unknown}"
-        
-        local cpu_idle cpu_usage
-        if [[ -x "${VMSTAT}" ]]; then
-            cpu_idle=$(safe_cmd "${VMSTAT}" 1 2 | "${TAIL}" -1 | "${AWK}" '{print $15}')
-            if [[ "${cpu_idle}" =~ ^[0-9]+$ ]]; then
-                cpu_usage=$((100 - cpu_idle))
-            else
-                cpu_usage="N/A"
-            fi
-        else
-            cpu_usage="N/A"
-        fi
-        
-        printf "${COLOR_LABEL}%-22s" "Usage:"
-        if [[ "${cpu_usage}" != "N/A" ]]; then
-            bar "${cpu_usage}" 100
-        else
-            printf "N/A"
-        fi
-        echo
-        
-        local load_avg
-        if [[ -f "/proc/loadavg" ]]; then
-            load_avg=$(safe_cmd "${AWK}" '{print $1 " / " $2 " / " $3}' /proc/loadavg)
-        fi
-        printf "${COLOR_LABEL}%-22s${COLOR_VALUE}%s${RESET}\n" "Load average:" "${load_avg:-Unknown}"
-    fi
-}
-
-show_memory_info() {
-    if [[ "${SHOW_MEM}" = "true" ]]; then
-        echo -e "\n${COLOR_TITLE}• RAM & Disk${RESET}"
-        
-        if [[ -x "${FREE}" ]]; then
-            local mem_total mem_used mem_total_mb mem_used_mb
-            mem_total=$(safe_cmd "${FREE}" -m | "${AWK}" '/Mem:/ {print $2}')
-            mem_used=$(safe_cmd "${FREE}" -m | "${AWK}" '/Mem:/ {print $3}')
-            
-            printf "${COLOR_LABEL}%-22s" "RAM:"
-            if [[ "${mem_total}" =~ ^[0-9]+$ ]] && [[ "${mem_used}" =~ ^[0-9]+$ ]]; then
-                local mem_label
-                if [[ "${mem_total}" -ge 1024 ]]; then
-                    mem_label=$(awk "BEGIN {printf \" (%d MB / %d MB)\", ${mem_used}, ${mem_total}}")
-                else
-                    mem_label=" (${mem_used} MB / ${mem_total} MB)"
-                fi
-                bar "${mem_used}" "${mem_total}" "${mem_label}"
-            else
-                printf "N/A"
-            fi
-            echo
-        fi
-        
-        if [[ -x "${DF}" ]]; then
-            local disk_used disk_total disk_used_gb disk_total_gb
-            disk_used=$(safe_cmd "${DF}" -m / | "${AWK}" 'NR==2{print $3}')
-            disk_total=$(safe_cmd "${DF}" -m / | "${AWK}" 'NR==2{print $2}')
-            
-            printf "${COLOR_LABEL}%-22s" "Disk:"
-            if [[ "${disk_used}" =~ ^[0-9]+$ ]] && [[ "${disk_total}" =~ ^[0-9]+$ ]]; then
-                local disk_label
-                disk_label=$(awk "BEGIN {printf \" (%.1f GB / %.1f GB)\", ${disk_used}/1024, ${disk_total}/1024}")
-                bar "${disk_used}" "${disk_total}" "${disk_label}"
-            else
-                printf "N/A"
-            fi
-            echo
-        fi
-    fi
-}
-
-show_docker_info() {
-    if [[ "${SHOW_DOCKER}" == "true" ]] && [[ -x "${DOCKER}" ]]; then
-        echo -e "\n${COLOR_TITLE}• Docker${RESET}"
-
-        if [[ "${SHOW_DOCKER_STATUS}" != "true" ]] && [[ "${SHOW_DOCKER_RUNNING_LIST}" != "true" ]]; then
-            printf "${COLOR_LABEL}%-22s${COLOR_VALUE}%s${RESET}\n" "Docker:" "info disabled by configuration"
-            return
-        fi
-
-        local runningnamesoutput totalnamesoutput
-        runningnamesoutput=$(safe_cmd "${DOCKER}" ps --format '{{.Names}}' 2>/dev/null)
-        totalnamesoutput=$(safe_cmd "${DOCKER}" ps -a --format '{{.Names}}' 2>/dev/null)
-        local runningcount=0 totalcount=0
-
-        if [[ "${runningnamesoutput}" != "N/A" ]] && [[ -n "${runningnamesoutput}" ]]; then
-            runningcount=$(echo "${runningnamesoutput}" | "${WC}" -l)
-        fi
-        if [[ "${totalnamesoutput}" != "N/A" ]] && [[ -n "${totalnamesoutput}" ]]; then
-            totalcount=$(echo "${totalnamesoutput}" | "${WC}" -l)
-        fi
-
-        if [[ "${SHOW_DOCKER_STATUS}" == "true" ]]; then
-            printf "${COLOR_LABEL}%-22s${COLOR_VALUE}%s${RESET}\n" "Containers:" "${runningcount} / ${totalcount}"
-        fi
-
-        if [[ "${SHOW_DOCKER_RUNNING_LIST}" == "true" ]] && [[ "${runningcount}" -gt 0 ]] && [[ "${runningnamesoutput}" != "N/A" ]]; then
-            echo -e "${COLOR_LABEL}Running Containers:${RESET}"
-            local names_array=()
-            while IFS= read -r line; do
-                [[ -n "$line" ]] && names_array+=("$line")
-            done <<< "${runningnamesoutput}"
-            for ((i = 0; i < ${#names_array[@]}; i+=2)); do
-                if [[ $((i + 1)) -lt ${#names_array[@]} ]]; then
-                    printf " ${COLOR_VALUE}%-30s%-30s${RESET}\n" "${names_array[$i]}" "${names_array[$((i + 1))]}"
-                else
-                    printf " ${COLOR_VALUE}%-30s${RESET}\n" "${names_array[$i]}"
-                fi
-            done
-        fi
-
-    elif [[ "${SHOW_DOCKER}" == "true" ]]; then
-        echo -e "\n${COLOR_TITLE}• Docker${RESET}"
-        printf "${COLOR_LABEL}%-22s${COLOR_VALUE}%s${RESET}\n" "Docker:" "not installed"
-    fi
-}
-
-show_updates_info() {
-    if [[ "${SHOW_UPDATES}" = "true" ]]; then
-        echo -e "\n${COLOR_TITLE}• Updates Available${RESET}"
-        
-        local updates_count security_count
-        
-        if command -v apt >/dev/null 2>&1; then
-            updates_count=$(safe_cmd apt list --upgradable 2>/dev/null | "${GREP}" -v "Listing" | "${WC}" -l)
-            
-            if [[ "${updates_count}" =~ ^[0-9]+$ ]] && [[ "${updates_count}" -gt 0 ]]; then
-                printf "${COLOR_LABEL}%-22s${COLOR_YELLOW}%s packages${RESET}\n" "Total updates:" "${updates_count}"
-                
-                if [[ -x "/usr/lib/update-notifier/apt-check" ]]; then
-                    local apt_check_output
-                    apt_check_output=$(safe_cmd /usr/lib/update-notifier/apt-check 2>&1)
-                    security_count=$(echo "${apt_check_output}" | "${CUT}" -d';' -f2)
-                    
-                    if [[ "${security_count}" =~ ^[0-9]+$ ]] && [[ "${security_count}" -gt 0 ]]; then
-                        printf "${COLOR_LABEL}%-22s${COLOR_RED}%s security${RESET}\n" "Security updates:" "${security_count}"
-                    fi
-                fi
-                
-                echo -e "${COLOR_LABEL}Run 'sudo apt upgrade' to install updates${RESET}"
-            else
-                printf "${COLOR_LABEL}%-22s${COLOR_GREEN}%s${RESET}\n" "Status:" "System is up to date"
-            fi
-        else
-            printf "${COLOR_LABEL}%-22s${COLOR_VALUE}%s${RESET}\n" "Updates:" "apt not available"
-        fi
-    fi
-}
-
-show_security_info() {
-    if [[ "${SHOW_SECURITY}" != "true" ]]; then
+# --- Resources (RAM, Disk, Docker) ------------------------------------------
+show_containers() {
+    if ! command -v docker >/dev/null 2>&1; then
+        row "Docker" "not installed"
         return
     fi
+
+    local ids
+    if ! ids=$(docker ps -q 2>/dev/null); then
+        row "Docker" "daemon not running" "${COLOR_RED}"
+        return
+    fi
+
+    local now name image started ts shown=0 lines=""
+    now=$(date +%s)
+
+    if [[ -n "${ids}" ]]; then
+        while IFS='|' read -r name image started; do
+            [[ -z "${name}" ]] && continue
+            [[ "${name,,} ${image,,}" =~ ${HIDE_CONTAINERS} ]] && continue
+            ts=$(date -d "${started}" +%s 2>/dev/null) || continue
+            lines+="$(row "  ${name}" "$(fmt_dur $(( now - ts )))" "${COLOR_GREEN}")"$'\n'
+            shown=$(( shown + 1 ))
+        done < <(docker inspect -f '{{.Name}}|{{.Config.Image}}|{{.State.StartedAt}}' ${ids} 2>/dev/null | sed 's#^/##' | sort)
+    fi
+
+    row "Containers" "${shown} running"
+    [[ -n "${lines}" ]] && printf '%s' "${lines}"
+}
+
+show_resources() {
+    echo -e "\n${COLOR_TITLE}• Resources${RESET}"
+
+    local mem_total mem_used
+    read -r mem_total mem_used < <(free -m 2>/dev/null | awk '/^Mem:/ {print $2, $3}')
+    printf "${COLOR_LABEL}%-22s${RESET}" "RAM:"
+    if [[ "${mem_total}" =~ ^[0-9]+$ ]] && [[ "${mem_used}" =~ ^[0-9]+$ ]]; then
+        bar "${mem_used}" "${mem_total}" " (${mem_used} MB / ${mem_total} MB)"
+    else
+        printf "N/A"
+    fi
+    echo
+
+    local disk_used disk_total disk_label
+    read -r disk_total disk_used < <(df -m / 2>/dev/null | awk 'NR==2 {print $2, $3}')
+    printf "${COLOR_LABEL}%-22s${RESET}" "Disk:"
+    if [[ "${disk_used}" =~ ^[0-9]+$ ]] && [[ "${disk_total}" =~ ^[0-9]+$ ]]; then
+        disk_label=$(awk "BEGIN {printf \" (%.1f GB / %.1f GB)\", ${disk_used}/1024, ${disk_total}/1024}")
+        bar "${disk_used}" "${disk_total}" "${disk_label}"
+    else
+        printf "N/A"
+    fi
+    echo
+
+    [[ "${SHOW_DOCKER}" == "true" ]] && show_containers
+}
+
+# --- optional blocks ---------------------------------------------------------
+show_security_info() {
+    [[ "${SHOW_SECURITY}" != "true" ]] && return
 
     echo -e "\n${COLOR_TITLE}• Security${RESET}"
 
     local failed_count failed_last
     failed_count=$(journalctl -u ssh.service -u sshd.service --since "7 days ago" 2>/dev/null \
-        | grep -c "Failed password\|Invalid user\|authentication failure" 2>/dev/null || echo "0")
-    if [[ ! "${failed_count}" =~ ^[0-9]+$ ]]; then
-        failed_count=0
-    fi
+        | grep -c "Failed password\|Invalid user\|authentication failure")
+    [[ "${failed_count}" =~ ^[0-9]+$ ]] || failed_count=0
 
     if [[ "${failed_count}" -gt 0 ]]; then
         failed_last=$(journalctl -u ssh.service -u sshd.service --since "7 days ago" -o short-iso 2>/dev/null \
@@ -848,69 +833,40 @@ show_security_info() {
             | tail -1 \
             | awk '{print $1}' \
             | xargs -I{} date -d "{}" "+%d %b %H:%M" 2>/dev/null || echo "")
-
-        printf "${COLOR_LABEL}%-22s${COLOR_RED}%s${RESET}" "Failed logins (7d):" "${failed_count} attempts"
-        if [[ -n "${failed_last}" ]]; then
-            printf "${COLOR_VALUE} (last: %s)${RESET}" "${failed_last}"
-        fi
-        echo
+        row "Failed logins (7d)" "${failed_count} attempts${failed_last:+ (last: ${failed_last})}" "${COLOR_RED}"
     else
-        printf "${COLOR_LABEL}%-22s${COLOR_GREEN}%s${RESET}\n" "Failed logins:" "none since boot"
-    fi
-
-    local real_user
-    real_user=$(logname 2>/dev/null || echo "")
-    if [[ -n "${real_user}" ]]; then
-        local home_dir key_count
-        home_dir=$(getent passwd "${real_user}" | cut -d: -f6 2>/dev/null || echo "")
-        if [[ -f "${home_dir}/.ssh/authorized_keys" ]]; then
-            key_count=$(grep -c "^ssh-\|^ecdsa-\|^sk-" "${home_dir}/.ssh/authorized_keys" 2>/dev/null || true); key_count=${key_count:-0}
-            printf "${COLOR_LABEL}%-22s${COLOR_VALUE}%s${RESET}\n" "Authorized keys:" "${key_count} key(s)"
-        fi
+        row "Failed logins" "none in 7d" "${COLOR_GREEN}"
     fi
 }
 
 show_services_info() {
-  if [[ -f "/etc/dist-motd.conf" ]]; then
-    source "/etc/dist-motd.conf"
-  fi
+    [[ "${SERVICES_STATUS_ENABLED,,}" != "true" ]] && return
 
-  if [[ "${SERVICES_STATUS_ENABLED,,}" != "true" ]]; then
-    return
-  fi
+    echo -e "\n${COLOR_TITLE}• Services Status${RESET}"
 
-  echo -e "\n${COLOR_TITLE}• Services Status${RESET}"
-
-  if [[ ${#SERVICES[@]} -eq 0 ]]; then
-    printf "${COLOR_YELLOW}Настройте список сервисов через motd-set.${RESET}"
-    return
-  fi
-
-  for service in "${SERVICES[@]}"; do
-    if command -v systemctl >/dev/null 2>&1; then
-      if systemctl is-active --quiet "$service"; then
-        printf "${COLOR_LABEL}%-22s${COLOR_GREEN}%s${RESET}\n" "$service:" "active"
-      elif systemctl is-enabled --quiet "$service"; then
-        printf "${COLOR_LABEL}%-22s${COLOR_YELLOW}%s${RESET}\n" "$service:" "inactive"
-      else
-        printf "${COLOR_LABEL}%-22s${COLOR_RED}%s${RESET}\n" "$service:" "disabled/not installed"
-      fi
-    else
-      printf "${COLOR_LABEL}%-22s${COLOR_VALUE}%s${RESET}\n" "$service:" "systemctl not available"
+    if [[ ${#SERVICES[@]} -eq 0 ]]; then
+        printf "${COLOR_YELLOW}Настройте список сервисов через motd-set.${RESET}\n"
+        return
     fi
-  done
+
+    local service
+    for service in "${SERVICES[@]}"; do
+        if systemctl is-active --quiet "$service" 2>/dev/null; then
+            row "$service" "active" "${COLOR_GREEN}"
+        elif systemctl is-enabled --quiet "$service" 2>/dev/null; then
+            row "$service" "inactive" "${COLOR_YELLOW}"
+        else
+            row "$service" "disabled/not installed" "${COLOR_RED}"
+        fi
+    done
 }
 
 main() {
     show_logo
-    show_session_info
-    show_system_info
-    show_cpu_info
-    show_memory_info
-    show_docker_info
+    show_server_info
+    show_resources
     show_security_info
     show_services_info
-    show_updates_info 
     echo
 }
 
@@ -920,7 +876,7 @@ fi
 MOTD_EOF
     chmod +x /etc/profile.d/motd.sh
     install -m 0755 /etc/profile.d/motd.sh /usr/local/bin/motd
-    ui_ok "MOTD установлен (distillium, логотип 68, 160/88/242)"
+    ui_ok "MOTD установлен (Server / Resources, без CPU и updates)"
 }
 
 setup_rkn() {
@@ -960,14 +916,14 @@ setup_cron() {
     ui_section "Cron"
     local tmp
     tmp=$(mktemp)
+    # certbot renew теперь по systemd-таймеру (snap) + deploy-hook, из cron убираем
     crontab -l 2>/dev/null | grep -v 'certbot renew' | grep -v '/sbin/reboot' > "$tmp"
-    echo '0 5 * * 0 /usr/bin/certbot renew --quiet --deploy-hook "docker restart remnawave-nginx remnawave-caddy 2>/dev/null || true" > /dev/null 2>&1' >> "$tmp"
     if (( DAILY_REBOOT == 1 )); then
         echo '0 6 * * * /sbin/reboot' >> "$tmp"
     fi
     crontab "$tmp"
     rm -f "$tmp"
-    ui_ok "cron: certbot 05:00 Вс$( (( DAILY_REBOOT == 1 )) && echo ', reboot 06:00')"
+    ui_ok "cron: старый certbot-job убран$( (( DAILY_REBOOT == 1 )) && echo ', reboot 06:00')"
 }
 
 summary() {
@@ -976,15 +932,18 @@ summary() {
     ui_info "SSH: $SSH_PORT/tcp | UFW: $SSH_PORT,80,443,443/udp"
     ui_info "Docker: $(docker --version 2>/dev/null | awk '{print $3}')"
     ui_info "Fail2ban: $(fail2ban-client status 2>/dev/null | awk -F: '/Jail list/{print $2}' | xargs)"
+    ui_info "TCP: $(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null) | swap: $(swapon --show 2>/dev/null | grep -q . && echo on || echo off)"
     command -v rkn-guard >/dev/null 2>&1 && ui_info "rkn-guard: $(rkn-guard --version 2>/dev/null | awk '{print $NF}')"
     ui_hr
     ui_warn "если менял SSH-порт — проверь новый вход, затем закрой старый порт"
+    [[ -f /var/run/reboot-required ]] && ui_warn "нужна перезагрузка (обновилось ядро/системные либы)"
 }
 
 setup_packages
+setup_snap
 setup_timezone
 setup_network
-setup_swap
+disable_swap
 setup_docker
 setup_ufw
 setup_ssh
