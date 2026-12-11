@@ -556,6 +556,9 @@ SHOW_LOGO=true
 SHOW_DOCKER=true
 SHOW_SECURITY=false
 SERVICES_STATUS_ENABLED=false
+BAR_MAX=30        # макс. ширина бара RAM/Disk
+# заполнитель между ключом и значением: " " = пусто, "." / "·" / "-" и т.д.
+if [[ "$(locale charmap 2>/dev/null)" == "UTF-8" ]]; then LEADER="·"; else LEADER="."; fi
 # containers matching name or image are hidden (redis, databases)
 HIDE_CONTAINERS='redis|valkey|keydb|dragonfly|memcache|postgres|pgbouncer|mysql|mariadb|mongo|clickhouse|timescale|influx|cockroach|couch|(^|[-_/])(db|database)($|[-_:])'
 
@@ -584,6 +587,7 @@ _THEME=$(_detect_theme)
 if [[ "${_THEME}" == "light" ]]; then
     COLOR_TITLE="\e[1;38;5;160m"
     COLOR_LABEL="\e[38;5;242m"
+    COLOR_DIM="\e[38;5;252m"
     COLOR_VALUE="\e[38;5;88m"
     COLOR_GREEN="\e[38;5;28m"
     COLOR_RED="\e[38;5;160m"
@@ -591,6 +595,7 @@ if [[ "${_THEME}" == "light" ]]; then
 else
     COLOR_TITLE="\e[1;38;5;160m"
     COLOR_LABEL="\e[38;5;242m"
+    COLOR_DIM="\e[38;5;238m"
     COLOR_VALUE="\e[38;5;88m"
     COLOR_GREEN="\e[38;5;77m"
     COLOR_RED="\e[38;5;203m"
@@ -599,41 +604,72 @@ fi
 RESET="\e[0m"
 
 # --- helpers -----------------------------------------------------------------
-# row LABEL VALUE [COLOR]
-row() {
-    local label="$1:"
-    (( ${#label} >= 22 )) && label+=" "
-    printf "${COLOR_LABEL}%-22s${3:-$COLOR_VALUE}%s${RESET}\n" "$label" "$2"
+# --- layout: key on the left edge, value on the right edge ------------------
+# Ширина определяется при каждом запуске (реальный размер терминала).
+term_cols() {
+    local c=""
+    c=$({ stty size </dev/tty; } 2>/dev/null | awk '{print $2}')
+    [[ "$c" =~ ^[0-9]+$ ]] && (( c > 0 )) || c=$(tput cols 2>/dev/null)
+    [[ "$c" =~ ^[0-9]+$ ]] && (( c > 0 )) || c="${COLUMNS:-}"
+    if [[ "$c" =~ ^[0-9]+$ ]] && (( c >= 40 )); then echo "$c"; else echo 80; fi
 }
 
-bar() {
-    local used=$1
-    local total=$2
-    local label_extra="${3:-}"
-    local width=30
+init_layout() {
+    COLS=$(term_cols)
+    INDENT="  "     # отступ слева перед ключом
+    RMARGIN=2       # отступ справа после значения
+}
 
-    if [[ ! "${used}" =~ ^[0-9]+$ ]] || [[ ! "${total}" =~ ^[0-9]+$ ]] || [[ "${total}" -eq 0 ]]; then
-        printf "[%-${width}s] N/A" ""
+# make_fill PAD -> FILL: " ····· " между ключом и значением (если места мало — просто пробелы)
+make_fill() {
+    local pad=$1
+    if (( pad >= 5 )); then
+        printf -v FILL '%*s' "$(( pad - 2 ))" ''
+        FILL=" ${FILL// /${LEADER:- }} "
+    else
+        printf -v FILL '%*s' "${pad}" ''
+    fi
+}
+
+# row KEY VALUE [COLOR]  -> "  KEY ····· VALUE" на всю ширину
+row() {
+    local key="${INDENT}$1:" val="$2" color="${3:-$COLOR_VALUE}"
+    local pad=$(( COLS - RMARGIN - ${#key} - ${#val} ))
+    (( pad < 1 )) && pad=1
+    make_fill "${pad}"
+    printf "${COLOR_LABEL}%s${COLOR_DIM}%s${RESET}${color}%s${RESET}\n" "${key}" "${FILL}" "${val}"
+}
+
+# bar_row KEY USED TOTAL EXTRA  -> бар прижат к правому краю, ширина подстраивается
+bar_row() {
+    local key="${INDENT}$1:" used="$2" total="$3" extra="$4"
+    if [[ ! "${used}" =~ ^[0-9]+$ ]] || [[ ! "${total}" =~ ^[0-9]+$ ]] || (( total == 0 )); then
+        row "$1" "N/A"
         return
     fi
 
-    local percent=$((100 * used / total))
-    local filled=$((width * used / total))
-    local empty=$((width - filled))
-    local color
+    local percent=$(( 100 * used / total ))
+    local avail=$(( COLS - RMARGIN - ${#INDENT} - 5 - 1 ))   # 5 = длина самого длинного ключа ("Disk:"), чтобы бары RAM и Disk были одной ширины
+    local w=$(( avail - 7 - ${#extra} ))         # 7 = "[" "]" " " + "%3d" + "%"
+    if (( w < 8 )); then extra=""; w=$(( avail - 7 )); fi
+    (( w > BAR_MAX )) && w=${BAR_MAX}
+    (( w < 4 )) && w=4
 
-    if [[ "${percent}" -lt 50 ]]; then
-        color="${COLOR_GREEN}"
-    elif [[ "${percent}" -lt 80 ]]; then
-        color="${COLOR_YELLOW}"
-    else
-        color="${COLOR_RED}"
+    local filled=$(( w * used / total )) color pad i
+    local empty=$(( w - filled ))
+    pad=$(( COLS - RMARGIN - ${#key} - (w + 7 + ${#extra}) ))
+    (( pad < 1 )) && pad=1
+
+    if (( percent < 50 )); then color="${COLOR_GREEN}"
+    elif (( percent < 80 )); then color="${COLOR_YELLOW}"
+    else color="${COLOR_RED}"
     fi
 
-    printf "["
+    make_fill "${pad}"
+    printf "${COLOR_LABEL}%s${COLOR_DIM}%s${RESET}[" "${key}" "${FILL}"
     for ((i=0; i<filled; i++)); do printf "${color}━"; done
     for ((i=0; i<empty; i++)); do printf "${RESET}━"; done
-    printf "${RESET}] %d%%%s" "${percent}" "${label_extra}"
+    printf "${RESET}] %3d%%%s\n" "${percent}" "${extra}"
 }
 
 # seconds -> "3d 4h 12m" / "4h 12m" / "12m"
@@ -693,11 +729,9 @@ get_country() {
 show_logo() {
     if [[ "${SHOW_LOGO}" = "true" ]]; then
         local term_width logo_width logo_pad_val logo_pad
-        term_width=$(tput cols 2>/dev/null || stty size 2>/dev/null | awk '{print $2}')
-        if [[ -z "${term_width}" ]] || [[ "${term_width}" -lt 40 ]] 2>/dev/null; then
-            term_width=120
-        fi
+        term_width="${COLS}"
         logo_width=68
+        (( term_width < logo_width + 2 )) && return 0   # на узком терминале логотип ломает вёрстку
         logo_pad_val=$(( (term_width - logo_width) / 2 ))
         [[ "${logo_pad_val}" -lt 0 ]] && logo_pad_val=0
         logo_pad=$(printf '%*s' "${logo_pad_val}" "")
@@ -792,26 +826,19 @@ show_containers() {
 show_resources() {
     echo -e "\n${COLOR_TITLE}• Resources${RESET}"
 
-    local mem_total mem_used
+    local mem_total mem_used disk_total disk_used ram_x disk_x n
     read -r mem_total mem_used < <(free -m 2>/dev/null | awk '/^Mem:/ {print $2, $3}')
-    printf "${COLOR_LABEL}%-22s${RESET}" "RAM:"
-    if [[ "${mem_total}" =~ ^[0-9]+$ ]] && [[ "${mem_used}" =~ ^[0-9]+$ ]]; then
-        bar "${mem_used}" "${mem_total}" " (${mem_used} MB / ${mem_total} MB)"
-    else
-        printf "N/A"
-    fi
-    echo
-
-    local disk_used disk_total disk_label
     read -r disk_total disk_used < <(df -m / 2>/dev/null | awk 'NR==2 {print $2, $3}')
-    printf "${COLOR_LABEL}%-22s${RESET}" "Disk:"
-    if [[ "${disk_used}" =~ ^[0-9]+$ ]] && [[ "${disk_total}" =~ ^[0-9]+$ ]]; then
-        disk_label=$(awk "BEGIN {printf \" (%.1f GB / %.1f GB)\", ${disk_used}/1024, ${disk_total}/1024}")
-        bar "${disk_used}" "${disk_total}" "${disk_label}"
-    else
-        printf "N/A"
-    fi
-    echo
+
+    ram_x=" (${mem_used} MB / ${mem_total} MB)"
+    disk_x=$(awk "BEGIN {printf \" (%.1f GB / %.1f GB)\", ${disk_used:-0}/1024, ${disk_total:-0}/1024}")
+    # одинаковая ширина, чтобы бары RAM и Disk начинались с одной колонки
+    n=${#ram_x}; (( ${#disk_x} > n )) && n=${#disk_x}
+    printf -v ram_x '%*s' "${n}" "${ram_x}"
+    printf -v disk_x '%*s' "${n}" "${disk_x}"
+
+    bar_row "RAM" "${mem_used}" "${mem_total}" "${ram_x}"
+    bar_row "Disk" "${disk_used}" "${disk_total}" "${disk_x}"
 
     [[ "${SHOW_DOCKER}" == "true" ]] && show_containers
 }
@@ -862,6 +889,7 @@ show_services_info() {
 }
 
 main() {
+    init_layout
     show_logo
     show_server_info
     show_resources
