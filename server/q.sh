@@ -68,6 +68,230 @@ SUCCESS="${OK}${ICON_OK}${NC}"
 ERROR="${ERR}${ICON_ERR}${NC}"
 ARROW="${PINK}>${NC}"
 
+# --- i18n (RU/EN; persisted in ~/.q-lang) ----------------------------------
+LANG_FILE="${Q_LANG_FILE:-$HOME/.q-lang}"
+case "${Q_LANG:-}" in
+    en|EN|En) Q_LANG=en ;;
+    ru|RU|Ru) Q_LANG=ru ;;
+    *)
+        if [[ -r "$LANG_FILE" ]]; then
+            IFS= read -r _q_lang < "$LANG_FILE" || true
+            case "${_q_lang:-}" in en|EN|En) Q_LANG=en ;; *) Q_LANG=ru ;; esac
+        else
+            Q_LANG=ru
+        fi
+        ;;
+esac
+
+declare -A MSG_RU=(
+    [banner_subtitle]='host control / services / cleanup / backup'
+    [banner_subtitle_short]='host control'
+    [tip]='q.sh — меню | q.sh status | q.sh start all | q.sh opn'
+    [whitelist_need_path]='Укажи путь: %s white add /root/bot'
+    [whitelist_already]='уже в белом списке: %s'
+    [whitelist_added]='добавлено в белый список: %s'
+    [whitelist_need_del_path]='Укажи путь: %s white del /root/bot'
+    [whitelist_builtin]='встроенная защита, удалить нельзя: %s'
+    [whitelist_removed]='удалено из белого списка: %s'
+    [whitelist_notfound]='не найдено в белом списке: %s'
+    [whitelist_builtin_title]='ВСТРОЕННЫЕ ЗАЩИТЫ'
+    [whitelist_user_title]='ПОЛЬЗОВАТЕЛЬСКИЙ СПИСОК'
+    [whitelist_empty]='(пусто)'
+    [clean_skip]='(белый список)'
+    [clean_removed]='удалено: %s'
+    [cleanup_system]='Система'
+    [cleanup_tmp]='временные файлы: /tmp, /var/tmp'
+    [cleanup_containers]='Контейнеры и пакеты'
+    [cleanup_no_docker]='docker не установлен'
+    [cleanup_snap]='snap: удаление устаревших ревизий'
+    [cleanup_caches_title]='Кэши и мусор проектов'
+    [cleanup_caches]='кэши Python/Node и __pycache__'
+    [cleanup_root_title]='Очистка /root'
+    [cleanup_root_info]='настройки и данные OpenCode защищены'
+    [cleanup_zombies]='зомби-процессы'
+    [cleanup_done]='ОЧИСТКА ЗАВЕРШЕНА'
+    [cleanup_removed]='удалено'
+    [cleanup_skipped]='пропущено'
+    [cleanup_freed]='освобождено'
+    [backup_env_missing]='Не заданы переменные в %s (нужны TG_BOT_TOKEN и TG_CHAT_ID)'
+    [backup_section]='Архив'
+    [backup_tar]='создание tar.gz'
+    [backup_tar_err]='ошибка создания архива'
+    [backup_archive]='архив: %s'
+    [backup_zip]='упаковка в zip'
+    [backup_zip_err]='ошибка создания zip'
+    [backup_sending]='отправка...'
+    [backup_split]='архив больше 45 MB - делю на части'
+    [backup_prep_err]='не удалось подготовить файл к отправке'
+    [backup_sent_part]='отправлено: %s'
+    [backup_send_err]='ошибка отправки %s: %s'
+    [backup_sent]='бэкап отправлен в Telegram'
+    [backup_left]='часть файлов оставлена для повторной отправки: %s'
+    [cron_daily]='ежедневно в 04:00'
+    [no_tmux]='tmux не установлен'
+    [no_opencode]='opencode не найден в PATH'
+    [session_exists]='сессия уже существует, подключаюсь'
+    [session_fail]='не удалось создать сессию (opencode завершился?)'
+    [session_created]='сессия создана: %s'
+    [pbackup_db]='База данных'
+    [pbackup_pgdump_warn]='pg_dump не удался — архив будет без базы'
+    [pbackup_files]='Файлы'
+    [pbackup_pack]='Упаковка'
+    [pbackup_zip]='zip (AES, пароль)'
+    [pbackup_zip_big]='zip: %s — больше цели 30 MB'
+    [pbackup_zip_ok]='zip: %s (%s MB · цель < 30 MB)'
+    [pbackup_nosend]='режим nosend — файл оставлен: %s'
+    [pbackup_split]='архив больше 45 MB — делю на части'
+    [hint_select]='↑↓ выбор'
+    [hint_run]='Enter выполнить'
+    [hint_quick]='1-9 быстрый выбор'
+    [hint_lang]='L язык'
+    [hint_exit]='0/q выход'
+    [menu_pause_arrow]='Нажмите любую клавишу, чтобы вернуться в меню...'
+    [menu_pause_text]='Нажмите Enter, чтобы вернуться в меню...'
+    [menu_choose_text]='Выберите действие [0-10, L]: '
+    [menu_invalid]='неверный выбор: %s'
+    [menu_confirm_cleanup]='Очистить систему (apt, journal, docker, кэши)?'
+    [menu_registry_empty]='services_registry пуст — добавь сервис в q.sh'
+    [menu_pick_service]='ID или all [0 — назад]: '
+    [menu_service_not_found]='сервис не найден: %s'
+    [wl_add]='Добавить путь'
+    [wl_del]='Удалить путь'
+    [wl_back]='Назад'
+    [wl_choose]='Выберите действие: '
+    [wl_path]='Путь: '
+    [hdr_services]='СЕРВИСЫ'
+    [hdr_opencode]='OPENCODE'
+    [hdr_maintenance]='ОБСЛУЖИВАНИЕ'
+    [hdr_whitelist]='WHITELIST'
+    [hdr_settings]='НАСТРОЙКИ'
+    [hdr_exit]='ВЫХОД'
+    [help_intro]='Запуск без аргументов — интерактивное меню (широкий терминал: стрелки, узкий: цифры)'
+    [help_services_desc]='управление сервисами'
+    [help_status_desc]='статус и аптайм'
+    [help_opn_desc]='открыть tmux-сессию opencode'
+    [help_clear_desc]='очистка (настройки OpenCode защищены)'
+    [help_zip_desc]='бэкап bot + sh + /opt -> Telegram'
+    [help_cron_desc]='автобэкап в 04:00'
+    [help_white_desc]='защищённые пути'
+    [help_lang_desc]='язык интерфейса (сохраняется)'
+    [lang_current]='Язык: %s (%s)'
+    [lang_set]='Язык: %s (сохранено)'
+)
+declare -A MSG_EN=(
+    [banner_subtitle]='host control / services / cleanup / backup'
+    [banner_subtitle_short]='host control'
+    [tip]='q.sh — menu | q.sh status | q.sh start all | q.sh opn'
+    [whitelist_need_path]='Specify a path: %s white add /root/bot'
+    [whitelist_already]='already whitelisted: %s'
+    [whitelist_added]='added to whitelist: %s'
+    [whitelist_need_del_path]='Specify a path: %s white del /root/bot'
+    [whitelist_builtin]='built-in protection, cannot remove: %s'
+    [whitelist_removed]='removed from whitelist: %s'
+    [whitelist_notfound]='not in whitelist: %s'
+    [whitelist_builtin_title]='BUILT-IN PROTECTION'
+    [whitelist_user_title]='USER WHITELIST'
+    [whitelist_empty]='(empty)'
+    [clean_skip]='(whitelist)'
+    [clean_removed]='removed: %s'
+    [cleanup_system]='System'
+    [cleanup_tmp]='temp files: /tmp, /var/tmp'
+    [cleanup_containers]='Containers and packages'
+    [cleanup_no_docker]='docker is not installed'
+    [cleanup_snap]='snap: removing old revisions'
+    [cleanup_caches_title]='Project caches & junk'
+    [cleanup_caches]='Python/Node caches and __pycache__'
+    [cleanup_root_title]='Cleaning /root'
+    [cleanup_root_info]='OpenCode settings and data are protected'
+    [cleanup_zombies]='zombie processes'
+    [cleanup_done]='CLEANUP COMPLETE'
+    [cleanup_removed]='removed'
+    [cleanup_skipped]='skipped'
+    [cleanup_freed]='freed'
+    [backup_env_missing]='Missing variables in %s (TG_BOT_TOKEN and TG_CHAT_ID required)'
+    [backup_section]='Archive'
+    [backup_tar]='creating tar.gz'
+    [backup_tar_err]='failed to create archive'
+    [backup_archive]='archive: %s'
+    [backup_zip]='packing zip'
+    [backup_zip_err]='failed to create zip'
+    [backup_sending]='sending...'
+    [backup_split]='archive > 45 MB — splitting into parts'
+    [backup_prep_err]='failed to prepare file for upload'
+    [backup_sent_part]='sent: %s'
+    [backup_send_err]='upload failed for %s: %s'
+    [backup_sent]='backup sent to Telegram'
+    [backup_left]='some files left for retry: %s'
+    [cron_daily]='daily at 04:00'
+    [no_tmux]='tmux is not installed'
+    [no_opencode]='opencode not found in PATH'
+    [session_exists]='session already exists, attaching'
+    [session_fail]='failed to create session (did opencode exit?)'
+    [session_created]='session created: %s'
+    [pbackup_db]='Database'
+    [pbackup_pgdump_warn]='pg_dump failed — archive will not include the database'
+    [pbackup_files]='Files'
+    [pbackup_pack]='Packing'
+    [pbackup_zip]='zip (AES, password)'
+    [pbackup_zip_big]='zip: %s — over the 30 MB target'
+    [pbackup_zip_ok]='zip: %s (%s MB · target < 30 MB)'
+    [pbackup_nosend]='nosend mode — file kept at: %s'
+    [pbackup_split]='archive > 45 MB — splitting into parts'
+    [hint_select]='↑↓ select'
+    [hint_run]='Enter run'
+    [hint_quick]='1-9 quick'
+    [hint_lang]='L language'
+    [hint_exit]='0/q exit'
+    [menu_pause_arrow]='Press any key to return to the menu...'
+    [menu_pause_text]='Press Enter to return to the menu...'
+    [menu_choose_text]='Select action [0-10, L]: '
+    [menu_invalid]='invalid choice: %s'
+    [menu_confirm_cleanup]='Clean the system (apt, journal, docker, caches)?'
+    [menu_registry_empty]='services_registry is empty — add a service to q.sh'
+    [menu_pick_service]='ID or all [0 — back]: '
+    [menu_service_not_found]='service not found: %s'
+    [wl_add]='Add path'
+    [wl_del]='Remove path'
+    [wl_back]='Back'
+    [wl_choose]='Select action: '
+    [wl_path]='Path: '
+    [hdr_services]='SERVICES'
+    [hdr_opencode]='OPENCODE'
+    [hdr_maintenance]='MAINTENANCE'
+    [hdr_whitelist]='WHITELIST'
+    [hdr_settings]='SETTINGS'
+    [hdr_exit]='EXIT'
+    [help_intro]='Run without arguments for the interactive menu (wide terminal: arrows, narrow: numbers)'
+    [help_services_desc]='manage services'
+    [help_status_desc]='status and uptime'
+    [help_opn_desc]='open the OpenCode tmux session'
+    [help_clear_desc]='cleanup (OpenCode settings protected)'
+    [help_zip_desc]='backup bot + sh + /opt -> Telegram'
+    [help_cron_desc]='auto-backup at 04:00'
+    [help_white_desc]='whitelisted paths'
+    [help_lang_desc]='interface language (persisted)'
+    [lang_current]='Language: %s (%s)'
+    [lang_set]='Language: %s (saved)'
+)
+
+t() {
+    local key="$1" fmt
+    shift || true
+    if [[ "$Q_LANG" == "en" ]]; then fmt="${MSG_EN[$key]:-$key}"; else fmt="${MSG_RU[$key]:-$key}"; fi
+    if (( $# > 0 )); then printf -- "$fmt" "$@"; else printf '%s' "$fmt"; fi
+}
+
+set_language() {
+    Q_LANG="$1"
+    printf '%s\n' "$Q_LANG" > "$LANG_FILE" 2>/dev/null || true
+    menu_labels_init
+}
+
+toggle_language() {
+    if [[ "$Q_LANG" == "en" ]]; then set_language ru; else set_language en; fi
+}
+
+
 # --- ui helpers ------------------------------------------------------------
 ui_hr() {
     local width
@@ -78,12 +302,82 @@ ui_hr() {
     printf '%s\n' "${DARK}$(printf '%*s' "$((width - 2))" '' | tr ' ' '-')${NC}"
 }
 
+ui_cols() {
+    local c="" sz="" _rows=""
+    if sz=$(stty size 2>/dev/null </dev/tty); then
+        read -r _rows c <<< "$sz"
+    fi
+    if [[ ! "$c" =~ ^[0-9]+$ && -t 1 ]]; then c=$(tput cols 2>/dev/null || true); fi
+    [[ "$c" =~ ^[0-9]+$ ]] || c=${COLUMNS:-80}
+    [[ "$c" =~ ^[0-9]+$ ]] || c=80
+    printf '%s' "$c"
+}
+
+ui_lines() {
+    local l="" sz="" _cols=""
+    if sz=$(stty size 2>/dev/null </dev/tty); then
+        read -r l _cols <<< "$sz"
+    fi
+    if [[ ! "$l" =~ ^[0-9]+$ && -t 1 ]]; then l=$(tput lines 2>/dev/null || true); fi
+    [[ "$l" =~ ^[0-9]+$ ]] || l=${LINES:-24}
+    [[ "$l" =~ ^[0-9]+$ ]] || l=24
+    printf '%s' "$l"
+}
+
+menu_detect_arrows() {
+    local cols lines
+    cols=$(ui_cols); lines=$(ui_lines)
+    (( cols >= 76 && lines >= 20 ))
+}
+
 ui_banner() {
-    local title="${1:-HOST CONTROL}"
-    local subtitle="${2:-system toolkit}"
+    local title="${1:-Q.SH}"
+    local subtitle="${2:-$(t banner_subtitle)}"
+    local cols width pad hline
+    cols=$(ui_cols)
+    width=$((cols - 4))
+    (( width > 56 )) && width=56
+    (( width < 24 )) && width=24
+    (( ${#title} > width - 16 )) && title="${title:0:width-16}"
+    if (( ${#subtitle} > width - 2 )); then
+        if (( width < 44 )); then
+            subtitle="$(t banner_subtitle_short)"
+        else
+            subtitle="${subtitle:0:width-2}"
+        fi
+    fi
+    printf -v hline '%*s' "$width" ''
     echo
-    printf '  %s  %s\n' "${PINK}${ICON_MARK}${NC}" "${BOLD}${TEXT}${title}${NC}"
-    printf '     %s\n' "${MUTED}${subtitle}${NC}"
+    if [[ "$UI_UNICODE" -eq 1 ]]; then
+        hline=${hline// /─}
+        printf -v pad '%*s' "$((width - 15 - ${#title}))" ''
+        printf '  %s╭%s╮%s
+' "$DARK" "$hline" "$NC"
+        printf '  %s│%s %s◈%s %s@x1lagent%s %s·%s %s%s%s%s%s│%s
+' \
+            "$DARK" "$NC" "$HOT" "$NC" "$BOLD$TEXT" "$NC" "$MUTED" "$NC" "$BOLD$TEXT" "$title" "$NC" "$pad" "$DARK" "$NC"
+        printf -v pad '%*s' "$((width - 1 - ${#subtitle}))" ''
+        printf '  %s│%s %s%s%s%s%s│%s
+' \
+            "$DARK" "$NC" "$MUTED" "$subtitle" "$NC" "$pad" "$DARK" "$NC"
+        printf '  %s╰%s╯%s
+' "$DARK" "$hline" "$NC"
+    else
+        hline=${hline// /-}
+        printf -v pad '%*s' "$((width - 15 - ${#title}))" ''
+        printf '  %s+%s+%s
+' "$DARK" "$hline" "$NC"
+        printf '  %s|%s %s*%s %s@x1lagent%s %s.%s %s%s%s%s%s|%s
+' \
+            "$DARK" "$NC" "$HOT" "$NC" "$BOLD$TEXT" "$NC" "$MUTED" "$NC" "$BOLD$TEXT" "$title" "$NC" "$pad" "$DARK" "$NC"
+        printf -v pad '%*s' "$((width - 1 - ${#subtitle}))" ''
+        printf '  %s|%s %s%s%s%s%s|%s
+' \
+            "$DARK" "$NC" "$MUTED" "$subtitle" "$NC" "$pad" "$DARK" "$NC"
+        printf '  %s+%s+%s
+' "$DARK" "$hline" "$NC"
+    fi
+    echo
 }
 
 ui_section() {
@@ -271,7 +565,7 @@ show_status() {
     done < <(services_registry)
     echo
     ui_hr
-    printf '  %s %s\n' "${MUTED}tip:${NC}" "${TEXT}q.sh status | q.sh start all | q.sh opn${NC}"
+    printf '  %s %s\n' "${MUTED}tip:${NC}" "${TEXT}$(t tip)${NC}"
     echo
 }
 
@@ -282,53 +576,53 @@ whitelist_init() { touch "$WHITELIST_FILE"; }
 whitelist_add() {
     local raw="$1"
     if [[ -z "$raw" ]]; then
-        ui_err "Укажи путь: $0 white add /root/bot"
+        ui_err "$(t whitelist_need_path "$0")"
         return 1
     fi
     local p
     p=$(realpath -m "$raw")
     whitelist_init
     if grep -qxF "$p" "$WHITELIST_FILE"; then
-        ui_warn "уже в белом списке: $p"
+        ui_warn "$(t whitelist_already "$p")"
     else
         echo "$p" >> "$WHITELIST_FILE"
-        ui_ok "добавлено в белый список: $p"
+        ui_ok "$(t whitelist_added "$p")"
     fi
 }
 
 whitelist_del() {
     local raw="$1"
     if [[ -z "$raw" ]]; then
-        ui_err "Укажи путь: $0 white del /root/bot"
+        ui_err "$(t whitelist_need_del_path "$0")"
         return 1
     fi
     local p
     p=$(realpath -m "$raw")
     whitelist_init
     if is_always_whitelisted "$p"; then
-        ui_warn "встроенная защита, удалить нельзя: $p"
+        ui_warn "$(t whitelist_builtin "$p")"
         return 1
     fi
     if grep -qxF "$p" "$WHITELIST_FILE"; then
         grep -vxF "$p" "$WHITELIST_FILE" > "${WHITELIST_FILE}.tmp" && mv "${WHITELIST_FILE}.tmp" "$WHITELIST_FILE"
-        ui_ok "удалено из белого списка: $p"
+        ui_ok "$(t whitelist_removed "$p")"
     else
-        ui_warn "не найдено в белом списке: $p"
+        ui_warn "$(t whitelist_notfound "$p")"
     fi
 }
 
 whitelist_show() {
     whitelist_init
     ui_banner "WHITELIST" "protected paths & user entries"
-    printf '  %s %s\n' "${PINK}>${NC}" "${BOLD}${TEXT}ВСТРОЕННЫЕ ЗАЩИТЫ${NC}"
+    printf '  %s %s\n' "${HOT}>${NC}" "${BOLD}${TEXT}$(t whitelist_builtin_title)${NC}"
     local p
     for p in "${ALWAYS_WHITELIST_PATHS[@]}"; do
         printf '    %s %s\n' "${OK}+${NC}" "$p"
     done
     echo
-    printf '  %s %s\n' "${PINK}>${NC}" "${BOLD}${TEXT}ПОЛЬЗОВАТЕЛЬСКИЙ СПИСОК${NC}"
+    printf '  %s %s\n' "${HOT}>${NC}" "${BOLD}${TEXT}$(t whitelist_user_title)${NC}"
     if [[ ! -s "$WHITELIST_FILE" ]]; then
-        printf "    ${MUTED}(пусто)${NC}\n"
+        printf "    ${MUTED}%s${NC}\n" "$(t whitelist_empty)"
     else
         nl -w2 -s'. ' "$WHITELIST_FILE"
     fi
@@ -430,7 +724,7 @@ clean_dir() {
         target=$(realpath -m "$item")
 
         if is_whitelisted "$target"; then
-            printf '  %s %s\n' "${TEXT}[skip]${NC}" "${item} ${DARK}(белый список)${NC}"
+            printf '  %s %s\n' "${TEXT}[skip]${NC}" "${item} ${DARK}$(t clean_skip)${NC}"
             ((CLEAN_SKIPPED++))
             continue
         fi
@@ -441,7 +735,7 @@ clean_dir() {
         fi
 
         rm -rf -- "$item"
-        printf '  %s %s\n' "${OK}${ICON_OK}${NC}" "удалено: ${item}"
+        printf '  %s %s\n' "${OK}${ICON_OK}${NC}" "$(t clean_removed "$item")"
         ((CLEAN_REMOVED++))
     done
     shopt -u dotglob nullglob
@@ -458,37 +752,37 @@ clear_system() {
     local disk_before
     disk_before=$(df -m / | awk 'NR==2 {print $3}')
 
-    ui_section "Система"
+    ui_section "$(t cleanup_system)"
     spin_run "apt autoremove / autoclean / clean" \
         bash -c 'apt-get autoremove --purge -y >/dev/null 2>&1; apt-get autoclean -y >/dev/null 2>&1; apt-get clean >/dev/null 2>&1'
 
     spin_run "journalctl: 1d / 20M" \
         bash -c 'journalctl --vacuum-time=1d >/dev/null 2>&1; journalctl --vacuum-size=20M >/dev/null 2>&1'
 
-    spin_run "временные файлы: /tmp, /var/tmp" \
+    spin_run "$(t cleanup_tmp)" \
         bash -c 'rm -rf /var/log/*.gz /var/log/*.1 /var/log/*.old /var/log/journal/*/*.journal~ /tmp/* /var/tmp/* 2>/dev/null; find /var/log -type f -name "*.log" -exec truncate -s 0 {} \; 2>/dev/null'
 
-    ui_section "Контейнеры и пакеты"
+    ui_section "$(t cleanup_containers)"
     if command -v docker >/dev/null 2>&1; then
         spin_run "docker system prune" docker system prune -f
     else
-        ui_info "docker не установлен"
+        ui_info "$(t cleanup_no_docker)"
     fi
     if command -v snap >/dev/null 2>&1; then
-        spin_run "snap: удаление устаревших ревизий" \
+        spin_run "$(t cleanup_snap)" \
             bash -c 'snap list --all 2>/dev/null | awk "/disabled/{print \$1, \$3}" | while read -r n r; do snap remove "$n" --revision="$r" >/dev/null 2>&1; done'
     fi
 
-    ui_section "Кэши и мусор проектов"
-    spin_run "кэши Python/Node и __pycache__" \
+    ui_section "$(t cleanup_caches_title)"
+    spin_run "$(t cleanup_caches)" \
         bash -c 'find /root/bot -type d -name "__pycache__" -prune -exec rm -rf -- {} + 2>/dev/null; find /root/bot -type d \( -name ".pytest_cache" -o -name ".ruff_cache" \) -prune -exec rm -rf -- {} + 2>/dev/null; rm -rf /root/.npm/_cacache /root/.npm/_logs /root/.cache/pip /root/.cache/uv /root/.cache/yarn /root/.cache/node-gyp /root/.local/share/Trash /root/.thumbnails 2>/dev/null'
 
-    ui_section "Очистка /root"
-    ui_info "настройки и данные OpenCode защищены"
+    ui_section "$(t cleanup_root_title)"
+    ui_info "$(t cleanup_root_info)"
     clean_dir /root
 
     echo
-    spin_run "зомби-процессы" \
+    spin_run "$(t cleanup_zombies)" \
         bash -c 'ps -A -o stat,ppid | grep -e "^[Zz]" | awk "{print \$2}" | xargs -r kill -9 2>/dev/null || true'
 
     local disk_after
@@ -498,8 +792,8 @@ clear_system() {
 
     echo
     ui_hr
-    printf '  %s %s\n' "${OK}${ICON_OK}${NC}" "${BOLD}${TEXT}ОЧИСТКА ЗАВЕРШЕНА${NC}"
-    printf "    ${MUTED}удалено:${NC} ${PINK}%s${NC}   ${MUTED}пропущено:${NC} ${HOT}%s${NC}   ${MUTED}освобождено:${NC} ${OK}%s MB${NC}\n" \
+    printf '  %s %s\n' "${OK}${ICON_OK}${NC}" "${BOLD}${TEXT}$(t cleanup_done)${NC}"
+    printf "    ${MUTED}$(t cleanup_removed):${NC} ${PINK}%s${NC}   ${MUTED}$(t cleanup_skipped):${NC} ${HOT}%s${NC}   ${MUTED}$(t cleanup_freed):${NC} ${OK}%s MB${NC}\n" \
         "$CLEAN_REMOVED" "$CLEAN_SKIPPED" "$freed_disk"
     ui_hr
 }
@@ -508,7 +802,7 @@ create_backup() {
     # Проверка наличия переменных окружения Telegram
     if [[ -z "$TG_BOT_TOKEN" || -z "$TG_CHAT_ID" ]]; then
         ui_banner "BACKUP" "telegram archive"
-        ui_err "Не заданы переменные в $ENV_FILE (нужны TG_BOT_TOKEN и TG_CHAT_ID)"
+        ui_err "$(t backup_env_missing "$ENV_FILE")"
         return 1
     fi
 
@@ -523,11 +817,11 @@ create_backup() {
 
     mkdir -p "$backup_dir"
 
-    ui_section "Архив"
+    ui_section "$(t backup_section)"
     local sh_files=()
     while IFS= read -r f; do sh_files+=("$f"); done < <(find /root -maxdepth 1 -name "*.sh" 2>/dev/null)
 
-    spin_run "создание tar.gz" \
+    spin_run "$(t backup_tar)" \
         tar --warning=no-file-changed \
         --exclude="*/.venv"        --exclude="*/.venv/*" \
         --exclude="*/venv"         --exclude="*/venv/*" \
@@ -551,30 +845,30 @@ create_backup() {
         /opt/
 
     if [[ ! -f "$tar_path" ]]; then
-        ui_err "ошибка создания архива"
+        ui_err "$(t backup_tar_err)"
         return 1
     fi
-    ui_ok "архив: $(du -h "$tar_path" | cut -f1)"
+    ui_ok "$(t backup_archive "$(du -h "$tar_path" | cut -f1)")"
 
-    spin_run "упаковка в zip" zip -j -P "1808" "$zip_path" "$tar_path"
+    spin_run "$(t backup_zip)" zip -j -P "1808" "$zip_path" "$tar_path"
     rm -f "$tar_path"
 
     if [[ ! -f "$zip_path" ]]; then
-        ui_err "ошибка создания zip"
+        ui_err "$(t backup_zip_err)"
         return 1
     fi
     local size=$(du -h "$zip_path" | cut -f1)
     ui_ok "zip: $zip_name ($size)"
 
     ui_section "Telegram"
-    ui_info "отправка..."
+    ui_info "$(t backup_sending)"
 
     local max_part=$((45 * 1024 * 1024))
     local filesize
     filesize=$(stat -c%s "$zip_path" 2>/dev/null || echo 0)
     local parts=()
     if (( filesize > max_part )); then
-        ui_info "архив больше 45 MB - делю на части"
+        ui_info "$(t backup_split)"
         split -b 45M -d -a 2 "$zip_path" "${zip_path}.part"
         for part in "${zip_path}".part*; do
             [[ -e "$part" ]] && parts+=("$part")
@@ -585,7 +879,7 @@ create_backup() {
 
     local total=${#parts[@]}
     if (( total == 0 )); then
-        ui_err "не удалось подготовить файл к отправке"
+        ui_err "$(t backup_prep_err)"
         return 1
     fi
     local idx=0
@@ -603,18 +897,18 @@ create_backup() {
 
         tg_result=$(curl -s "${curl_params[@]}" "https://api.telegram.org/bot${TG_BOT_TOKEN}/sendDocument")
         if echo "$tg_result" | grep -q '"ok":true'; then
-            ui_ok "отправлено: $(basename "$part")"
+            ui_ok "$(t backup_sent_part "$(basename "$part")")"
         else
-            ui_err "ошибка отправки $(basename "$part"): $tg_result"
+            ui_err "$(t backup_send_err "$(basename "$part")" "$tg_result")"
             failed=1
         fi
     done
 
     if (( failed == 0 )); then
         rm -rf "$backup_dir"
-        ui_ok "бэкап отправлен в Telegram"
+        ui_ok "$(t backup_sent)"
     else
-        ui_warn "часть файлов оставлена для повторной отправки: $backup_dir"
+        ui_warn "$(t backup_left "$backup_dir")"
         return 1
     fi
 }
@@ -625,7 +919,7 @@ install_cron() {
     local cron_line="0 4 * * * $script_path zip >> /root/backup/cron.log 2>&1"
     (crontab -l 2>/dev/null | grep -v "$script_path zip"; echo "$cron_line") | crontab -
     ui_banner "CRON" "automatic backup"
-    ui_ok "ежедневно в 04:00"
+    ui_ok "$(t cron_daily)"
 }
 
 open_opencode() {
@@ -636,24 +930,24 @@ open_opencode() {
     ui_banner "OPENCODE" "tmux session: $session"
 
     if ! command -v tmux >/dev/null 2>&1; then
-        ui_err "tmux не установлен"
+        ui_err "$(t no_tmux)"
         return 1
     fi
     if ! command -v "$cmd" >/dev/null 2>&1; then
-        ui_err "opencode не найден в PATH"
+        ui_err "$(t no_opencode)"
         return 1
     fi
 
     if tmux has-session -t "$session" 2>/dev/null; then
-        ui_info "сессия уже существует, подключаюсь"
+        ui_info "$(t session_exists)"
     else
         tmux new-session -d -s "$session" -n opencode -c "$dir" "$cmd"
         sleep 0.4
         if ! tmux has-session -t "$session" 2>/dev/null; then
-            ui_err "не удалось создать сессию (opencode завершился?)"
+            ui_err "$(t session_fail)"
             return 1
         fi
-        ui_ok "сессия создана: $session"
+        ui_ok "$(t session_created "$session")"
     fi
 
     if [[ -n "${TMUX:-}" ]]; then
@@ -663,18 +957,300 @@ open_opencode() {
     fi
 }
 
-case $1 in
+menu_labels_init() {
+    MENU_ACTIONS=(status start stop restart opencode cleanup backup cron whitelist language exit)
+    if [[ "$Q_LANG" == "en" ]]; then
+        MENU_LABELS=(
+            "Service status"
+            "Start service"
+            "Stop service"
+            "Restart service"
+            "Open OpenCode (tmux)"
+            "System cleanup"
+            "Backup to Telegram"
+            "Auto-backup (cron 04:00)"
+            "Whitelist"
+            "Language: English"
+            "Exit"
+        )
+        MENU_GROUPS=(SERVICES SERVICES SERVICES SERVICES OPENCODE MAINTENANCE MAINTENANCE MAINTENANCE WHITELIST SETTINGS EXIT)
+    else
+        MENU_LABELS=(
+            "Статус сервисов"
+            "Запустить сервис"
+            "Остановить сервис"
+            "Перезапустить сервис"
+            "Открыть OpenCode (tmux)"
+            "Очистка системы"
+            "Бэкап в Telegram"
+            "Автобэкап (cron 04:00)"
+            "Whitelist"
+            "Язык: Русский"
+            "Выход"
+        )
+        MENU_GROUPS=(СЕРВИСЫ СЕРВИСЫ СЕРВИСЫ СЕРВИСЫ OPENCODE ОБСЛУЖИВАНИЕ ОБСЛУЖИВАНИЕ ОБСЛУЖИВАНИЕ WHITELIST НАСТРОЙКИ ВЫХОД)
+    fi
+}
+menu_labels_init
+
+menu_pause() {
+    local mode="${1:-text}" _
+    echo
+    if [[ "$mode" == "arrow" ]]; then
+        printf '  %s%s%s' "$MUTED" "$(t menu_pause_arrow)" "$NC"
+        IFS= read -rsn1 _ || true
+    else
+        printf '  %s%s%s' "$MUTED" "$(t menu_pause_text)" "$NC"
+        read -r _ || true
+    fi
+    echo
+}
+
+menu_confirm() {
+    local prompt="$1" reply
+    printf '  %s%s%s [y/N]: ' "$WARN" "$prompt" "$NC"
+    read -r reply || return 1
+    [[ "$reply" == "y" || "$reply" == "Y" || "$reply" == "д" || "$reply" == "Д" ]]
+}
+
+menu_draw_arrow() {
+    local cur="$1" i num prev="" grp label bold_pink="${BOLD}${PINK}"
+    local total=${#MENU_LABELS[@]}
+    ui_banner "Q.SH" "$(t banner_subtitle)"
+    for i in "${!MENU_LABELS[@]}"; do
+        grp="${MENU_GROUPS[$i]}"
+        if [[ "$grp" != "$prev" ]]; then
+            [[ -n "$prev" ]] && echo
+            if [[ "$UI_UNICODE" -eq 1 ]]; then
+                printf '  %s▸ %s%s\n' "$HOT" "$grp" "$NC"
+            else
+                printf '  %s> %s%s\n' "$HOT" "$grp" "$NC"
+            fi
+            prev="$grp"
+        fi
+        num=$((i + 1))
+        (( i == total - 1 )) && num=0
+        label="${MENU_LABELS[$i]}"
+        if (( i == cur )); then
+            if [[ "$UI_UNICODE" -eq 1 ]]; then
+                printf '    %s❯ %s %s%s\n' "$bold_pink" "$num." "$label" "$NC"
+            else
+                printf '    %s> %s %s%s\n' "$bold_pink" "$num." "$label" "$NC"
+            fi
+        else
+            printf '    %s%s.%s %s%s%s\n' "$MUTED" "$num" "$NC" "$TEXT" "$label" "$NC"
+        fi
+    done
+    echo
+    printf '  %s%s%s  %s%s%s  %s%s%s  %s%s%s  %s%s%s\n' \
+        "$HOT" "$(t hint_select)" "$NC" \
+        "$HOT" "$(t hint_run)" "$NC" \
+        "$HOT" "$(t hint_quick)" "$NC" \
+        "$HOT" "$(t hint_lang)" "$NC" \
+        "$HOT" "$(t hint_exit)" "$NC"
+    echo
+}
+
+menu_draw_text() {
+    local i num prev="" grp label total=${#MENU_LABELS[@]}
+    ui_banner "Q.SH" "$(t banner_subtitle)"
+    for i in "${!MENU_LABELS[@]}"; do
+        grp="${MENU_GROUPS[$i]}"
+        if [[ "$grp" != "$prev" ]]; then
+            [[ -n "$prev" ]] && echo
+            if [[ "$UI_UNICODE" -eq 1 ]]; then
+                printf '  %s▸ %s%s\n' "$HOT" "$grp" "$NC"
+            else
+                printf '  %s> %s%s\n' "$HOT" "$grp" "$NC"
+            fi
+            prev="$grp"
+        fi
+        num=$((i + 1))
+        (( i == total - 1 )) && num=0
+        label="${MENU_LABELS[$i]}"
+        printf '    %s%s.%s %s%s%s\n' "$PINK" "$num" "$NC" "$TEXT" "$label" "$NC"
+    done
+    echo
+}
+
+menu_service_action() {
+    local action="$1" target state
+    ui_banner "SERVICES" "$action"
+    if [[ -z "$(services_registry)" ]]; then
+        ui_warn "$(t menu_registry_empty)"
+        return 0
+    fi
+    echo
+    while IFS='|' read -r sid sname stype sdir scmd sinfo; do
+        if [[ "$stype" == "app" ]]; then
+            app_running "$sname" && state="${OK}online${NC}" || state="${ERR}offline${NC}"
+        else
+            systemctl is-active --quiet "$sname" && state="${OK}active${NC}" || state="${ERR}offline${NC}"
+        fi
+        printf '  %s%-10s%s %s%-18s%s %s%s%s %s\n' \
+            "$PINK" "$sid" "$NC" "$BOLD$TEXT" "$sname" "$NC" "$MUTED" "$sinfo" "$NC" "$state"
+    done < <(services_registry)
+    echo
+    printf '  %s%s%s' "$HOT" "$(t menu_pick_service)" "$NC"
+    read -r target || return 0
+    case "$target" in
+        ''|0) return 0 ;;
+        all|ALL) bulk_action "$action" all ;;
+        *)
+            if ! services_registry | awk -F'|' -v t="$target" '$1==t || $2==t {found=1} END {exit !found}'; then
+                ui_err "$(t menu_service_not_found "$target")"
+                return 1
+            fi
+            manage_service "$action" "$target"
+            ;;
+    esac
+}
+
+menu_whitelist() {
+    local choice path
+    while true; do
+        whitelist_show
+        echo
+        printf '  %s1.%s %s\n' "$HOT" "$NC" "$(t wl_add)"
+        printf '  %s2.%s %s\n' "$HOT" "$NC" "$(t wl_del)"
+        printf '  %s0.%s %s\n' "$HOT" "$NC" "$(t wl_back)"
+        echo
+        printf '  %s›%s %s' "$PINK" "$NC" "$(t wl_choose)"
+        read -r choice || return 0
+        case "$choice" in
+            1) printf '  %s' "$(t wl_path)"; read -r path || return 0; whitelist_add "$path" ;;
+            2) printf '  %s' "$(t wl_path)"; read -r path || return 0; whitelist_del "$path" ;;
+            0|'') return 0 ;;
+            *) ui_warn "$(t menu_invalid "$choice")" ;;
+        esac
+        echo
+    done
+}
+
+menu_execute() {
+    local idx="$1" action="${MENU_ACTIONS[$1]}"
+    case "$action" in
+        status) show_status ;;
+        start|stop|restart) menu_service_action "$action" ;;
+        opencode) open_opencode ;;
+        cleanup)
+            if menu_confirm "$(t menu_confirm_cleanup)"; then
+                clear_system
+            fi
+            ;;
+        backup) create_backup ;;
+        cron) install_cron ;;
+        whitelist) menu_whitelist ;;
+        language) toggle_language ;;
+        exit) return 0 ;;
+    esac
+}
+
+menu_loop() {
+    local key seq cur=0 choice total mode
+    total=${#MENU_LABELS[@]}
+    trap 'printf "\033[?25h"' EXIT INT TERM
+    while true; do
+        total=${#MENU_LABELS[@]}
+        if menu_detect_arrows; then mode=arrow; else mode=text; fi
+        clear 2>/dev/null || true
+        choice=0
+        if [[ "$mode" == "arrow" ]]; then
+            printf '\033[?25l'
+            menu_draw_arrow "$cur"
+            IFS= read -rsn1 key || break
+            case "$key" in
+                '') choice=1 ;;
+                $'\e')
+                    IFS= read -rsn2 -t 0.1 seq || true
+                    case "$seq" in
+                        '[A'|'OA') cur=$(( (cur - 1 + total) % total )) ;;
+                        '[B'|'OB') cur=$(( (cur + 1) % total )) ;;
+                    esac
+                    ;;
+                k|K) cur=$(( (cur - 1 + total) % total )) ;;
+                j|J) cur=$(( (cur + 1) % total )) ;;
+                l|L|я|Я) toggle_language; continue ;;
+                q|Q) break ;;
+                [1-9])
+                    if (( key - 1 < total - 2 )); then
+                        cur=$((key - 1)); choice=1
+                    fi
+                    ;;
+                0) cur=$((total - 1)); choice=1 ;;
+            esac
+        else
+            printf '\033[?25h'
+            menu_draw_text
+            printf '  %s›%s %s' "$PINK" "$NC" "$(t menu_choose_text)"
+            IFS= read -r key || break
+            echo
+            case "$key" in
+                0|q|Q) break ;;
+                l|L|я|Я) toggle_language; continue ;;
+                10) cur=$((total - 2)); choice=1 ;;
+                [1-9])
+                    if (( key - 1 < total - 2 )); then
+                        cur=$((key - 1)); choice=1
+                    else
+                        ui_warn "$(t menu_invalid "$key")"
+                        menu_pause text
+                    fi
+                    ;;
+                *) ui_warn "$(t menu_invalid "$key")"; menu_pause text ;;
+            esac
+        fi
+        if (( choice == 1 )); then
+            [[ "${MENU_ACTIONS[$cur]}" == "exit" ]] && break
+            if [[ "${MENU_ACTIONS[$cur]}" == "language" ]]; then
+                toggle_language
+                continue
+            fi
+            clear 2>/dev/null || true
+            menu_execute "$cur"
+            menu_pause "$mode"
+        fi
+    done
+    printf '\033[?25h'
+    trap - EXIT INT TERM
+}
+
+show_help() {
+    ui_banner "Q.SH" "$(t banner_subtitle)"
+    printf '  %s%s%s\n' "$BOLD$TEXT" "$(t help_intro)" "$NC"
+    echo
+    printf '  %s %s\n' "${HOT}>${NC}" "${BOLD}${TEXT}$(t hdr_services)${NC}"
+    printf '    %s  %s\n' "${TEXT}start|stop|restart <id|all>${NC}" "${MUTED}- $(t help_services_desc)${NC}"
+    printf '    %s  %s\n' "${TEXT}status | st${NC}" "${MUTED}- $(t help_status_desc)${NC}"
+    echo
+    printf '  %s %s\n' "${HOT}>${NC}" "${BOLD}${TEXT}$(t hdr_opencode)${NC}"
+    printf '    %s  %s\n' "${TEXT}opn [session]${NC}" "${MUTED}- $(t help_opn_desc)${NC}"
+    echo
+    printf '  %s %s\n' "${HOT}>${NC}" "${BOLD}${TEXT}$(t hdr_maintenance)${NC}"
+    printf '    %s  %s\n' "${TEXT}clear${NC}" "${MUTED}- $(t help_clear_desc)${NC}"
+    printf '    %s  %s\n' "${TEXT}zip${NC}" "${MUTED}- $(t help_zip_desc)${NC}"
+    printf '    %s  %s\n' "${TEXT}cron${NC}" "${MUTED}- $(t help_cron_desc)${NC}"
+    echo
+    printf '  %s %s\n' "${HOT}>${NC}" "${BOLD}${TEXT}$(t hdr_whitelist)${NC}"
+    printf '    %s  %s\n' "${TEXT}white add|del|list <path>${NC}" "${MUTED}- $(t help_white_desc)${NC}"
+    echo
+    printf '  %s %s\n' "${HOT}>${NC}" "${BOLD}${TEXT}$(t hdr_settings)${NC}"
+    printf '    %s  %s\n' "${TEXT}lang [ru|en]${NC}" "${MUTED}- $(t help_lang_desc)${NC}"
+    echo
+}
+
+case "${1:-}" in
     start|stop|restart)
-        if [[ -z "$2" ]]; then echo "Usage: $0 start <id|all>"; else
-            [[ "$2" == "all" ]] && bulk_action "$1" || manage_service "$1" "$2"
+        if [[ -z "${2:-}" ]]; then echo "Usage: $0 start <id|all>"; else
+            [[ "$2" == "all" ]] && bulk_action "$1" all || manage_service "$1" "$2"
         fi
         ;;
     status|st) show_status ;;
     clear)     clear_system ;;
     white)
-        case $2 in
-            add)        whitelist_add "$3" ;;
-            del|remove) whitelist_del "$3" ;;
+        case "${2:-}" in
+            add)        whitelist_add "${3:-}" ;;
+            del|remove) whitelist_del "${3:-}" ;;
             list|"")    whitelist_show ;;
             *) echo "Usage: $0 white [add|del|list] <path>" ;;
         esac
@@ -682,19 +1258,16 @@ case $1 in
     zip)       create_backup ;;
     cron)      install_cron ;;
     opn|open)  open_opencode "${2:-}" ;;
-    help|*)
-        ui_banner "Q.SH" "host control / services / cleanup / backup"
-        printf '  %s\n' "${PINK}[SERVICES]${NC}"
-        printf '    %s  %s\n' "${TEXT}start|stop|restart <id|all>${NC}" "${MUTED}- управление сервисами${NC}"
-        printf '    %s  %s\n' "${TEXT}status | st${NC}" "${MUTED}- статус и аптайм${NC}"
-        printf '  %s\n' "${PINK}[OPENCODE]${NC}"
-        printf '    %s  %s\n' "${TEXT}opn [session]${NC}" "${MUTED}- открыть tmux-сессию opencode${NC}"
-        printf '  %s\n' "${PINK}[MAINTENANCE]${NC}"
-        printf '    %s  %s\n' "${TEXT}clear${NC}" "${MUTED}- очистка (настройки OpenCode защищены)${NC}"
-        printf '    %s  %s\n' "${TEXT}zip${NC}" "${MUTED}- бэкап bot + sh + /opt -> Telegram${NC}"
-        printf '    %s  %s\n' "${TEXT}cron${NC}" "${MUTED}- автобэкап в 04:00${NC}"
-        printf '  %s\n' "${PINK}[WHITELIST]${NC}"
-        printf '    %s  %s\n' "${TEXT}white add|del|list <path>${NC}" "${MUTED}- защищённые пути${NC}"
-        echo
+    lang|language)
+        case "${2:-}" in
+            ru|RU|en|EN) set_language "${2,,}"; printf '%s\n' "$(t lang_set "$Q_LANG")" ;;
+            *) printf '%s\n' "$(t lang_current "$Q_LANG" "$LANG_FILE")" ;;
+        esac
         ;;
+    help)      show_help ;;
+    menu)      menu_loop ;;
+    "")
+        if [[ -t 0 && -t 1 ]]; then menu_loop; else show_help; fi
+        ;;
+    *) show_help ;;
 esac
