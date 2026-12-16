@@ -116,7 +116,8 @@ fi
 _PC_NC='\[\033[0m\]'
 
 PROMPT_COMMAND='__p="$PWD"; if [ "$__p" = "/root" ]; then _D="~"; else __p="${__p/#\/root\//~\/}"; IFS=/ read -ra __a <<< "$__p"; __n=${#__a[@]}; if [ $__n -gt 4 ]; then _D=".../${__a[$__n-3]}/${__a[$__n-2]}/${__a[$__n-1]}"; else _D="$__p"; fi; fi; _GB=$(_git_branch)'
-PS1="\${_PC_NAME}cy6su\${_PC_MUTED}[\${_PC_IP}\${_VPS_IP}\${_PC_MUTED}@\${_PC_NAME}\${_D}\${_PC_BRANCH}\${_GB}\${_PC_MUTED}] \${_PC_ARROW}→\${_PC_NC} "
+# Color vars must expand at assignment time: bash decodes \e/\033 escapes before prompt-time parameter expansion.
+PS1="${_PC_NAME}cy6su${_PC_MUTED}[${_PC_IP}\${_VPS_IP}${_PC_MUTED}@${_PC_NAME}\${_D}${_PC_BRANCH}\${_GB}${_PC_MUTED}] ${_PC_ARROW}→${_PC_NC} "
 # <<< custom prompt <<<
 PROMPT_EOF
     ui_ok "prompt обновлён (Lucent Pink)"

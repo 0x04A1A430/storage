@@ -13,48 +13,37 @@ if [[ -f "$ENV_FILE" ]]; then
     set +a
 fi
 
-# --- palette ---------------------------------------------------------------
-# Claude Code-like typography and motion, but a blood-red palette.
+# --- palette (Lucent Pink) --------------------------------------------------
+# Claude Code-like typography and motion, colors synced with visual.sh.
 UI_TTY=0
 UI_UNICODE=0
 if [[ -t 1 && -z "${NO_COLOR:-}" && "${TERM:-}" != "dumb" ]]; then
     UI_TTY=1
     if [[ "${COLORTERM:-}" == *truecolor* || "${COLORTERM:-}" == *24bit* ]]; then
-        BLOOD=$'\033[38;2;193;18;31m'    # blood red
-        CRIMSON=$'\033[38;2;230;57;70m'  # bright blood
-        DARK=$'\033[38;2;74;17;20m'      # dark wine
-        RUST=$'\033[38;2;164;22;26m'     # deep red
-        ASH=$'\033[38;2;201;184;184m'
-        OK=$'\033[38;2;255;107;107m'     # light blood for success
-        WARN=$'\033[38;2;255;140;66m'    # ember
-        TEXT=$'\033[38;2;245;230;230m'
-        MUTED=$'\033[38;2;154;143;143m'
+        PINK=$'\033[38;2;255;179;209m'    # #FFB3D1 primary
+        HOT=$'\033[38;2;255;143;191m'     # #FF8FBF secondary
+        DARK=$'\033[38;2;74;63;69m'       # #4A3F45 subtle
+        MUTED=$'\033[38;2;143;133;140m'   # #8F858C brightBlack
+        OK=$'\033[38;2;85;190;133m'       # #55BE85 brightGreen
+        WARN=$'\033[38;2;247;222;170m'    # #F7DEAA brightYellow
+        ERR=$'\033[38;2;233;122;130m'     # #E97A82 red
+        TEXT=$'\033[38;2;238;238;238m'    # #EEEEEE foreground
     elif [[ "$(tput colors 2>/dev/null || echo 0)" -ge 256 ]]; then
-        BLOOD=$'\033[38;5;160m'
-        CRIMSON=$'\033[38;5;196m'
-        DARK=$'\033[38;5;52m'
-        RUST=$'\033[38;5;124m'
-        ASH=$'\033[38;5;250m'
-        OK=$'\033[38;5;203m'
-        WARN=$'\033[38;5;208m'
-        TEXT=$'\033[38;5;255m'
-        MUTED=$'\033[38;5;245m'
+        PINK=$'\033[38;5;218m'; HOT=$'\033[38;5;212m'
+        DARK=$'\033[38;5;238m'; MUTED=$'\033[38;5;244m'
+        OK=$'\033[38;5;78m'; WARN=$'\033[38;5;223m'
+        ERR=$'\033[38;5;217m'; TEXT=$'\033[38;5;255m'
     else
-        BLOOD=$'\033[91m'
-        CRIMSON=$'\033[31m'
-        DARK=$'\033[90m'
-        RUST=$'\033[31m'
-        ASH=$'\033[37m'
-        OK=$'\033[91m'
-        WARN=$'\033[33m'
-        TEXT=$'\033[97m'
-        MUTED=$'\033[90m'
+        PINK=$'\033[95m'; HOT=$'\033[35m'
+        DARK=$'\033[90m'; MUTED=$'\033[37m'
+        OK=$'\033[92m'; WARN=$'\033[93m'
+        ERR=$'\033[91m'; TEXT=$'\033[97m'
     fi
     BOLD=$'\033[1m'
     DIM=$'\033[2m'
     NC=$'\033[0m'
 else
-    BLOOD='' CRIMSON='' DARK='' RUST='' ASH='' OK='' WARN='' TEXT='' MUTED=''
+    PINK='' HOT='' DARK='' MUTED='' OK='' WARN='' ERR='' TEXT=''
     BOLD='' DIM='' NC=''
 fi
 
@@ -76,8 +65,8 @@ else
 fi
 
 SUCCESS="${OK}${ICON_OK}${NC}"
-ERROR="${CRIMSON}${ICON_ERR}${NC}"
-ARROW="${BLOOD}>${NC}"
+ERROR="${ERR}${ICON_ERR}${NC}"
+ARROW="${PINK}>${NC}"
 
 # --- ui helpers ------------------------------------------------------------
 ui_hr() {
@@ -93,19 +82,19 @@ ui_banner() {
     local title="${1:-HOST CONTROL}"
     local subtitle="${2:-system toolkit}"
     echo
-    printf '  %s  %s\n' "${BLOOD}${ICON_MARK}${NC}" "${BOLD}${TEXT}${title}${NC}"
+    printf '  %s  %s\n' "${PINK}${ICON_MARK}${NC}" "${BOLD}${TEXT}${title}${NC}"
     printf '     %s\n' "${MUTED}${subtitle}${NC}"
 }
 
 ui_section() {
     local title="$1"
     echo
-    printf '  %s %s\n' "${BLOOD}>${NC}" "${BOLD}${TEXT}${title}${NC}"
+    printf '  %s %s\n' "${HOT}>${NC}" "${BOLD}${TEXT}${title}${NC}"
 }
 
 ui_ok()   { printf '  %s %s\n' "${OK}${ICON_OK}${NC}" "$*"; }
 ui_warn() { printf '  %s %s\n' "${WARN}${ICON_WARN}${NC}" "$*"; }
-ui_err()  { printf '  %s %s\n' "${CRIMSON}${ICON_ERR}${NC}" "$*"; }
+ui_err()  { printf '  %s %s\n' "${ERR}${ICON_ERR}${NC}" "$*"; }
 ui_info() { printf '  %s %s\n' "${MUTED}${ICON_INFO}${NC}" "$*"; }
 
 spin_run() {
@@ -130,7 +119,7 @@ spin_run() {
     while kill -0 "$pid" 2>/dev/null; do
         elapsed=$((SECONDS - start))
         printf '\r  %s %s %s\033[K' \
-            "${BLOOD}${SPIN_FRAMES[frame]}${NC}" "$label" "${DIM}${elapsed}s${NC}"
+            "${PINK}${SPIN_FRAMES[frame]}${NC}" "$label" "${DIM}${elapsed}s${NC}"
         frame=$(( (frame + 1) % ${#SPIN_FRAMES[@]} ))
         sleep 0.09
     done
@@ -140,7 +129,7 @@ spin_run() {
     if [[ $rc -eq 0 ]]; then
         printf '\r  %s %s %s\033[K\n' "${OK}${ICON_OK}${NC}" "$label" "${DIM}${elapsed}s${NC}"
     else
-        printf '\r  %s %s %s\033[K\n' "${CRIMSON}${ICON_ERR}${NC}" "$label" "${DIM}${elapsed}s${NC}"
+        printf '\r  %s %s %s\033[K\n' "${ERR}${ICON_ERR}${NC}" "$label" "${DIM}${elapsed}s${NC}"
     fi
     return $rc
 }
@@ -190,7 +179,7 @@ manage_service() {
                         else
                             app_start "$sname" "$sdir" "$scmd"
                             sleep 0.5
-                            app_running "$sname" && output_msg="${OK}[+]${NC} $sname ${MUTED}started${NC} ${DARK}($sinfo)${NC}" || output_msg="${CRIMSON}[x]${NC} $sname ${CRIMSON}start failed${NC}"
+                            app_running "$sname" && output_msg="${OK}[+]${NC} $sname ${MUTED}started${NC} ${DARK}($sinfo)${NC}" || output_msg="${ERR}[x]${NC} $sname ${ERR}start failed${NC}"
                         fi
                     else
                         systemctl start "$sname" 2>/dev/null
@@ -203,7 +192,7 @@ manage_service() {
                     else
                         systemctl stop "$sname" 2>/dev/null
                     fi
-                    output_msg="${CRIMSON}[-]${NC} $sname ${MUTED}stopped${NC}"
+                    output_msg="${ERR}[-]${NC} $sname ${MUTED}stopped${NC}"
                     ;;
                 restart)
                     if [[ "$stype" == "app" ]]; then
@@ -211,10 +200,10 @@ manage_service() {
                         sleep 0.3
                         app_start "$sname" "$sdir" "$scmd"
                         sleep 0.5
-                        app_running "$sname" && output_msg="${BLOOD}[~]${NC} $sname ${MUTED}restarted${NC} ${DARK}($sinfo)${NC}" || output_msg="${CRIMSON}[x]${NC} $sname ${CRIMSON}restart failed${NC}"
+                        app_running "$sname" && output_msg="${PINK}[~]${NC} $sname ${MUTED}restarted${NC} ${DARK}($sinfo)${NC}" || output_msg="${ERR}[x]${NC} $sname ${ERR}restart failed${NC}"
                     else
                         systemctl restart "$sname" 2>/dev/null
-                        output_msg="${BLOOD}[~]${NC} $sname ${MUTED}restarted${NC} ${DARK}($sinfo)${NC}"
+                        output_msg="${PINK}[~]${NC} $sname ${MUTED}restarted${NC} ${DARK}($sinfo)${NC}"
                     fi
                     ;;
             esac
@@ -239,7 +228,7 @@ bulk_action() {
     else
         for line in "${services[@]}"; do
             IFS='|' read -r sid sname stype sdir scmd sinfo <<< "$line"
-            echo -e "${ASH}[wait]${NC} ..."
+            echo -e "${TEXT}[wait]${NC} ..."
         done
         local idx=0
         for line in "${services[@]}"; do
@@ -264,8 +253,8 @@ show_status() {
                     "${MUTED}${sinfo}${NC}" "${OK}RUNNING${NC} ${DARK}(tmux)${NC}"
             else
                 printf '  %s %s  %s  %s\n' \
-                    "${CRIMSON}${ICON_ERR}${NC}" "${BOLD}${TEXT}${sname}${NC}" \
-                    "${MUTED}${sinfo}${NC}" "${CRIMSON}OFFLINE${NC}"
+                    "${ERR}${ICON_ERR}${NC}" "${BOLD}${TEXT}${sname}${NC}" \
+                    "${MUTED}${sinfo}${NC}" "${ERR}OFFLINE${NC}"
             fi
         else
             if systemctl is-active --quiet "$sname"; then
@@ -275,14 +264,14 @@ show_status() {
                     "${MUTED}${sinfo}${NC}" "${OK}ACTIVE${NC}" "${DARK}${active}${NC}"
             else
                 printf '  %s %s  %s  %s\n' \
-                    "${CRIMSON}${ICON_ERR}${NC}" "${BOLD}${TEXT}${sname}${NC}" \
-                    "${MUTED}${sinfo}${NC}" "${CRIMSON}OFFLINE${NC}"
+                    "${ERR}${ICON_ERR}${NC}" "${BOLD}${TEXT}${sname}${NC}" \
+                    "${MUTED}${sinfo}${NC}" "${ERR}OFFLINE${NC}"
             fi
         fi
     done < <(services_registry)
     echo
     ui_hr
-    printf '  %s %s\n' "${MUTED}tip:${NC}" "${ASH}q.sh status | q.sh start all | q.sh opn${NC}"
+    printf '  %s %s\n' "${MUTED}tip:${NC}" "${TEXT}q.sh status | q.sh start all | q.sh opn${NC}"
     echo
 }
 
@@ -331,13 +320,13 @@ whitelist_del() {
 whitelist_show() {
     whitelist_init
     ui_banner "WHITELIST" "protected paths & user entries"
-    printf '  %s %s\n' "${BLOOD}>${NC}" "${BOLD}${TEXT}ВСТРОЕННЫЕ ЗАЩИТЫ${NC}"
+    printf '  %s %s\n' "${PINK}>${NC}" "${BOLD}${TEXT}ВСТРОЕННЫЕ ЗАЩИТЫ${NC}"
     local p
     for p in "${ALWAYS_WHITELIST_PATHS[@]}"; do
         printf '    %s %s\n' "${OK}+${NC}" "$p"
     done
     echo
-    printf '  %s %s\n' "${BLOOD}>${NC}" "${BOLD}${TEXT}ПОЛЬЗОВАТЕЛЬСКИЙ СПИСОК${NC}"
+    printf '  %s %s\n' "${PINK}>${NC}" "${BOLD}${TEXT}ПОЛЬЗОВАТЕЛЬСКИЙ СПИСОК${NC}"
     if [[ ! -s "$WHITELIST_FILE" ]]; then
         printf "    ${MUTED}(пусто)${NC}\n"
     else
@@ -441,7 +430,7 @@ clean_dir() {
         target=$(realpath -m "$item")
 
         if is_whitelisted "$target"; then
-            printf '  %s %s\n' "${ASH}[skip]${NC}" "${item} ${DARK}(белый список)${NC}"
+            printf '  %s %s\n' "${TEXT}[skip]${NC}" "${item} ${DARK}(белый список)${NC}"
             ((CLEAN_SKIPPED++))
             continue
         fi
@@ -510,7 +499,7 @@ clear_system() {
     echo
     ui_hr
     printf '  %s %s\n' "${OK}${ICON_OK}${NC}" "${BOLD}${TEXT}ОЧИСТКА ЗАВЕРШЕНА${NC}"
-    printf "    ${MUTED}удалено:${NC} ${BLOOD}%s${NC}   ${MUTED}пропущено:${NC} ${RUST}%s${NC}   ${MUTED}освобождено:${NC} ${OK}%s MB${NC}\n" \
+    printf "    ${MUTED}удалено:${NC} ${PINK}%s${NC}   ${MUTED}пропущено:${NC} ${HOT}%s${NC}   ${MUTED}освобождено:${NC} ${OK}%s MB${NC}\n" \
         "$CLEAN_REMOVED" "$CLEAN_SKIPPED" "$freed_disk"
     ui_hr
 }
@@ -695,17 +684,17 @@ case $1 in
     opn|open)  open_opencode "${2:-}" ;;
     help|*)
         ui_banner "Q.SH" "host control / services / cleanup / backup"
-        printf '  %s\n' "${BLOOD}[SERVICES]${NC}"
-        printf '    %s  %s\n' "${ASH}start|stop|restart <id|all>${NC}" "${MUTED}- управление сервисами${NC}"
-        printf '    %s  %s\n' "${ASH}status | st${NC}" "${MUTED}- статус и аптайм${NC}"
-        printf '  %s\n' "${BLOOD}[OPENCODE]${NC}"
-        printf '    %s  %s\n' "${ASH}opn [session]${NC}" "${MUTED}- открыть tmux-сессию opencode${NC}"
-        printf '  %s\n' "${BLOOD}[MAINTENANCE]${NC}"
-        printf '    %s  %s\n' "${ASH}clear${NC}" "${MUTED}- очистка (настройки OpenCode защищены)${NC}"
-        printf '    %s  %s\n' "${ASH}zip${NC}" "${MUTED}- бэкап bot + sh + /opt -> Telegram${NC}"
-        printf '    %s  %s\n' "${ASH}cron${NC}" "${MUTED}- автобэкап в 04:00${NC}"
-        printf '  %s\n' "${BLOOD}[WHITELIST]${NC}"
-        printf '    %s  %s\n' "${ASH}white add|del|list <path>${NC}" "${MUTED}- защищённые пути${NC}"
+        printf '  %s\n' "${PINK}[SERVICES]${NC}"
+        printf '    %s  %s\n' "${TEXT}start|stop|restart <id|all>${NC}" "${MUTED}- управление сервисами${NC}"
+        printf '    %s  %s\n' "${TEXT}status | st${NC}" "${MUTED}- статус и аптайм${NC}"
+        printf '  %s\n' "${PINK}[OPENCODE]${NC}"
+        printf '    %s  %s\n' "${TEXT}opn [session]${NC}" "${MUTED}- открыть tmux-сессию opencode${NC}"
+        printf '  %s\n' "${PINK}[MAINTENANCE]${NC}"
+        printf '    %s  %s\n' "${TEXT}clear${NC}" "${MUTED}- очистка (настройки OpenCode защищены)${NC}"
+        printf '    %s  %s\n' "${TEXT}zip${NC}" "${MUTED}- бэкап bot + sh + /opt -> Telegram${NC}"
+        printf '    %s  %s\n' "${TEXT}cron${NC}" "${MUTED}- автобэкап в 04:00${NC}"
+        printf '  %s\n' "${PINK}[WHITELIST]${NC}"
+        printf '    %s  %s\n' "${TEXT}white add|del|list <path>${NC}" "${MUTED}- защищённые пути${NC}"
         echo
         ;;
 esac
